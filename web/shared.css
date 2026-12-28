@@ -1,0 +1,72 @@
+@import '@fontsource/stix-two-text/400.css';
+@import '@fontsource/stix-two-text/400-italic.css';
+@import '@fontsource/stix-two-text/600.css';
+@import '@fontsource/source-sans-3/400.css';
+@import '@fontsource/source-sans-3/600.css';
+@import '@fontsource/source-code-pro/400.css';
+:root {
+  color-scheme: light dark;
+  --desk: light-dark(#dfe5ea, #0c1116);
+  --paper: light-dark(#fff, #161c23);
+  --ink: light-dark(#14181d, #e8ebee);
+  --soft: light-dark(#54606c, #a3afba);
+  --line: light-dark(#c9d1d8, #303a44);
+  --bar: #0b4f8a;
+  --link: light-dark(#0b4f8a, #83bdf2);
+  --bad: light-dark(#b3101d, #ff8f94);
+  --src: light-dark(#fff3cf, #3a2f12);
+  --edit: light-dark(#f8fafb, #11171d);
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+html,
+body {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--desk);
+  color: var(--ink);
+  font:
+    16px/1.45 'Source Sans 3',
+    system-ui,
+    sans-serif;
+}
+button,
+select {
+  font: inherit;
+  color: inherit;
+  min-height: 36px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+button:hover,
+select:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+:focus-visible {
+  outline: 3px solid light-dark(#e2a100, #ffcc4d);
+  outline-offset: 1px;
+}
+select option {
+  color: #14181d;
+  background: #fff;
+}
+[hidden] {
+  display: none !important;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Loading</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/write.css" />
+  </head>
+  <body data-view="write">
+    <div id="bar">
+      <a href="/">Projects</a>
+      <h1 id="title"></h1>
+      <nav id="files" aria-label="Files"></nav>
+      <button id="add">Add files</button><button id="new">New file</button
+      ><input id="note" maxlength="500" aria-label="Note for the next version" placeholder="What changed? (optional)" /><button id="save" disabled>Save</button
+      ><input id="pick" type="file" multiple hidden />
+    </div>
+    <div id="tools" role="toolbar" aria-label="Writing tools">
+      <span id="view"><button id="v-write" aria-pressed="true">Write</button><button id="v-read" aria-pressed="false">Preview</button></span>
+      <span id="ins"
+        ><button data-ins="bold"><b>Bold</b></button><button data-ins="italic"><i>Italic</i></button><button data-ins="heading">Heading</button
+        ><button data-ins="list">List</button><button data-ins="equation">Equation</button><button data-ins="figure">Figure</button
+        ><button data-ins="table">Table</button><button data-ins="diagram">Diagram</button></span
+      >
+      <select id="cite" aria-label="Cite a reference"></select
+      ><select id="refto" aria-label="Refer to a figure, equation or section"></select>
+      <span class="gap"></span
+      ><select id="style" aria-label="Citation style">
+        <option value="numbers">Cite as [1]</option>
+        <option value="names">Cite as Name, year</option>
+      </select>
+    </div>
+    <main>
+      <section id="edit" aria-label="Editor">
+        <div id="cm"></div>
+        <div id="asset" hidden></div>
+        <p id="nofile" hidden>There are no files here yet.</p>
+      </section>
+      <section id="scroll" aria-label="Preview" tabindex="0">
+        <article id="page"><p class="empty">Loading</p></article>
+      </section>
+    </main>
+    <div id="foot">
+      <span id="state" role="status">Starting</span><button id="issues" hidden></button><span class="end" id="saved" role="status"></span
+      ><button id="history">Version history</button><button id="download">Download</button>
+    </div>
+    <div id="stopped" role="alert" hidden>
+      <p></p>
+      <a href="/">Back to your projects</a>
+    </div>
+    <div id="drop" hidden>Drop files to add them</div>
+    <dialog id="ask">
+      <h2></h2>
+      <p></p>
+      <form method="dialog"><button value="no">Cancel</button><button value="yes" class="go"></button></form>
+    </dialog>
+    <dialog id="name">
+      <h2>New file</h2>
+      <p>End the name in .tex, .md, .bib or .mmd (a Mermaid diagram).</p>
+      <input id="fname" aria-label="File name" value="untitled.md" />
+      <p id="nerr" class="bad" role="alert"></p>
+      <form method="dialog"><button value="no">Cancel</button><button value="yes" class="go">Create</button></form>
+    </dialog>
+    <script type="module" src="/write.js"></script>
+  </body>
+</html>

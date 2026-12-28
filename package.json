@@ -1,0 +1,45 @@
+{
+  "name": "meeting-of-the-minds",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Prototype of a platform for writing, publishing and reviewing scientific papers",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/build.mjs --if-missing && node server/main.ts",
+    "check": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "test:browser": "node scripts/build.mjs && node --test test/browser/*.test.ts"
+  },
+  "devDependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/legacy-modes": "^6.5.5",
+    "@codemirror/merge": "^6.13.0",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@fontsource/source-code-pro": "^6.0.2",
+    "@fontsource/source-sans-3": "^6.0.1",
+    "@fontsource/stix-two-text": "^6.0.1",
+    "@lezer/highlight": "^1.2.5",
+    "@types/node": "^26.6.12",
+    "codemirror": "^6.0.2",
+    "esbuild": "^0.28.2",
+    "js-yaml": "^5.6.1",
+    "katex": "^0.19.4",
+    "mermaid": "^13.0.0",
+    "myst-parser": "^1.8.1",
+    "pdfjs-dist": "^6.5.438",
+    "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3",
+    "punycode": "^2.3.1",
+    "tex-to-myst": "^1.1.1",
+    "typescript": "^7.1.2",
+    "vfile": "^6.0.3"
+  }
+}
