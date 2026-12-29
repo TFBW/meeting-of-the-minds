@@ -24,6 +24,7 @@ import { showCheckpoints } from './checkpoints.ts';
 
 const $ = (id) => document.getElementById(id),
   page = $('page');
+const WIDE = matchMedia('(min-width: 1001px)'); // write.css has the same limit
 const TEXT = /\.(tex|md|bib|mmd|sty|cls|bst|txt|csv|json|yml|svg)$/i,
   DRAFT = /\.(tex|md)$/i,
   extOf = (n) => n.split('.').pop().toLowerCase();
@@ -618,7 +619,7 @@ page.addEventListener('click', (e) => {
   if (String(getSelection())) return;
   const d = [...page.children].find((x) => x.contains(e.target)),
     b = last?.blocks[[...page.children].indexOf(d)];
-  if (b && b.start >= 0 && innerWidth > 860) {
+  if (b && b.start >= 0 && WIDE.matches) {
     if (open !== seen) openFile(seen);
     view.dispatch({
       selection: { anchor: Math.min(b.start, view.state.doc.length) },
@@ -737,16 +738,20 @@ function facts(f) {
 }
 $('remove').onclick = () => remove(open);
 function list() {
+  const had = $('files').contains(document.activeElement);
   $('files').innerHTML = [...files.values()]
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
     .map((f) => `<button data-f="${esc(f.name)}" aria-current="${f.name === open}" class="${f.text === undefined ? 'asset' : ''}">${esc(f.name)}</button>`)
     .join('');
+  const current = $('files').querySelector('[aria-current=true]');
+  if (had) current?.focus();
+  current?.scrollIntoView({ block: 'nearest' });
 }
 $('files').onclick = (e) => {
   const b = e.target.closest('button');
   if (b) {
     openFile(b.dataset.f);
-    setView('write');
-    $('files').querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    setView(files.get(open).text === undefined ? 'read' : 'write');
   }
 };
 async function remove(name) {
@@ -855,13 +860,23 @@ $('style').onchange = (e) => {
   draw();
   later();
 };
+/* A narrow screen shows one of these at a time, with a button at each edge for its neighbour. */
+const VIEWS = ['files', 'write', 'read'],
+  NAMES = { files: 'Files', write: 'Editor', read: 'Preview' };
 function setView(v) {
   document.body.dataset.view = v;
-  $('v-write').setAttribute('aria-pressed', v === 'write');
-  $('v-read').setAttribute('aria-pressed', v === 'read');
+  const at = VIEWS.indexOf(v);
+  for (const [button, to] of [
+    ['left', VIEWS[at - 1]],
+    ['right', VIEWS[at + 1]],
+  ]) {
+    $(button).textContent = NAMES[to] ?? '';
+    $(button).disabled = !to;
+    $(button).onclick = () => setView(to);
+  }
+  if (v === 'files') $('files').querySelector('[aria-current=true]')?.scrollIntoView({ block: 'center' });
 }
-$('v-write').onclick = () => setView('write');
-$('v-read').onclick = () => setView('read');
+setView('write');
 
 /* ---------- files in and out ---------- */
 const tidyName = (n) =>

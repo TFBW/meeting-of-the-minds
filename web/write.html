@@ -11,12 +11,9 @@
     <div id="bar">
       <a href="/">Desk</a>
       <h1 id="title"></h1>
-      <nav id="files" aria-label="Files"></nav>
-      <button id="add">Add files</button><button id="new">New file</button><button id="history">Checkpoints</button
-      ><input id="pick" type="file" multiple hidden />
+      <button id="history">Checkpoints</button><input id="pick" type="file" multiple hidden />
     </div>
     <div id="tools" role="toolbar" aria-label="Writing tools">
-      <span id="view"><button id="v-write" aria-pressed="true">Write</button><button id="v-read" aria-pressed="false">Preview</button></span>
       <span id="ins"
         ><button data-ins="bold"><b>Bold</b></button><button data-ins="italic"><i>Italic</i></button><button data-ins="heading">Heading</button
         ><button data-ins="list">List</button><button data-ins="equation">Equation</button><button data-ins="figure">Figure</button
@@ -36,6 +33,14 @@
       <button id="latest">Return to the latest</button>
     </div>
     <main>
+      <button id="left" class="edge"></button>
+      <section id="side" aria-label="Files">
+        <header>
+          <h2>Files</h2>
+          <button id="new">New</button><button id="add">Add</button>
+        </header>
+        <nav id="files" aria-label="Files"></nav>
+      </section>
       <section id="edit" aria-label="Editor">
         <div id="cm"></div>
         <div id="asset" hidden></div>
@@ -44,6 +49,7 @@
       <section id="scroll" aria-label="Preview" tabindex="0">
         <article id="page"><p class="empty">Loading</p></article>
       </section>
+      <button id="right" class="edge"></button>
     </main>
     <div id="foot">
       <span id="state" role="status">Starting</span><button id="issues" hidden></button><span class="end" id="saved" role="status"></span
