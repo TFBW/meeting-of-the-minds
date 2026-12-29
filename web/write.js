@@ -21,6 +21,7 @@ import { call, fetchFile, base64, when, Unreachable } from './api.ts';
 import { keep, recall } from './local.ts';
 import { settle } from './dialogs.ts';
 import { showCheckpoints } from './checkpoints.ts';
+import { toggle } from './emphasis.ts';
 
 const $ = (id) => document.getElementById(id),
   page = $('page');
@@ -678,8 +679,13 @@ const makeState = (f) =>
   EditorState.create({
     doc: f.text,
     extensions: [
+      // Before the basic setup, which has another use for Mod-i.
+      keymap.of([
+        { key: 'Mod-b', run: () => emphasise('bold') },
+        { key: 'Mod-i', run: () => emphasise('italic') },
+      ]),
       basicSetup,
-      keymap.of([indentWithTab, { key: 'Mod-b', run: () => insert('bold') }, { key: 'Mod-i', run: () => insert('italic') }]),
+      keymap.of([indentWithTab]),
       EditorView.lineWrapping,
       lang(f.name),
       look,
@@ -768,6 +774,33 @@ async function remove(name) {
 }
 
 /* ---------- toolbar ---------- */
+let sample = null; // the text as it was when "bold" or "italic" was put in as a stand-in, still selected
+/** Makes the selected text bold or italic, or stops it being so. */
+function emphasise(what) {
+  if (!DRAFT.test(open)) return false;
+  const { state } = view,
+    { from, to } = state.selection.main;
+  const apply = (e) => {
+    view.dispatch({
+      changes: { from: e.from, to: e.to, insert: e.insert },
+      selection: { anchor: e.anchor, head: e.head },
+      scrollIntoView: true,
+      userEvent: 'input',
+    });
+    view.focus();
+    return true;
+  };
+  if (sample?.what === what && sample.doc === state.doc && sample.from === from && sample.to === to)
+    return apply({ from: sample.start, to: sample.end, insert: '', anchor: sample.start, head: sample.start });
+  const edit = toggle(state.doc.toString(), from, to, what, extOf(open) === 'md');
+  if (edit === 'insert') {
+    insert(what);
+    const s = view.state.selection.main;
+    sample = { what, doc: view.state.doc, from: s.from, to: s.to, start: from, end: from + view.state.doc.length - state.doc.length };
+  } else if (edit) apply(edit);
+  view.focus();
+  return true;
+}
 function insert(what, value) {
   const md = extOf(open) === 'md',
     { from, to } = view.state.selection.main,
@@ -843,7 +876,9 @@ function insert(what, value) {
 }
 $('ins').onclick = (e) => {
   const b = e.target.closest('button');
-  if (b) insert(b.dataset.ins);
+  const what = b?.dataset.ins;
+  if (what === 'bold' || what === 'italic') emphasise(what);
+  else if (what) insert(what);
 };
 for (const id of ['cite', 'refto'])
   $(id).onchange = (e) => {
