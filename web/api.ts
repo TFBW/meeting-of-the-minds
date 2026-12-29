@@ -12,7 +12,7 @@ export type Item = {
   unrecorded: boolean;
   files: FileData[];
 };
-export type Version = { id: string; when: string; author: string; note: string; files: string[] };
+export type Version = { id: string; parents: string[]; when: string; author: string; note: string; files: string[] };
 export type FileChange = { name: string; status: 'added' | 'removed' | 'changed'; pieces?: { kind: 'same' | 'added' | 'removed'; text: string }[] };
 export type Card = { id: string; title: string; saved: string; files: number; papers: Card[] };
 

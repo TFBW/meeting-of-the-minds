@@ -108,10 +108,10 @@ const ROUTES: Route[] = [
     new RegExp(`^${ONE}/checkpoint$`),
     async ({ store, params, body }) => {
       const note = String((await body()).note ?? '');
-      return { made: await store.checkpoint(params[0]!, note.trim().slice(0, 500)) };
+      return { made: await store.checkpoint(params[0]!, note.trim().slice(0, 2000)) };
     },
   ],
-  ['GET', new RegExp(`^${ONE}/history$`), async ({ store, params }) => git.history(await store.repo(params[0]!))],
+  ['GET', new RegExp(`^${ONE}/history$`), ({ store, params }) => store.history(params[0]!)],
   [
     'GET',
     new RegExp(`^${ONE}/changes/([0-9a-f]+|working)$`),
@@ -125,10 +125,11 @@ const ROUTES: Route[] = [
   ],
   [
     'POST',
-    new RegExp(`^${ONE}/restore$`),
+    new RegExp(`^${ONE}/switch$`),
     async ({ store, params, body }) => {
-      const { base, version } = await body();
-      return { head: await store.restore(params[0]!, String(base), String(version)) };
+      const { base, to, discard, note } = await body();
+      const leaving = discard === true ? 'discard' : typeof note === 'string' ? { note: note.trim().slice(0, 2000) } : null;
+      return { head: await store.switch(params[0]!, String(base), String(to), leaving) };
     },
   ],
   [

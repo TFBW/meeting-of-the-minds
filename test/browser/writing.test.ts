@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { go, paper, person, ready, said, saved, store, text, typeAt, url } from './setup.ts';
+import { checkpoint, go, paper, person, ready, said, saved, store, text, typeAt, url } from './setup.ts';
 
 test('the sample paper, with its formulas, figures and diagram', async () => {
   const page = await person();
@@ -36,12 +36,10 @@ test('from a name to a saved paper', async () => {
   await page.keyboard.type('\nCells divide.');
   await said(page, /^Saving/);
   await said(page, /^Saved /);
-  await page.fill('#note', 'First words');
-  await page.press('#note', 'Enter');
-  await said(page, 'Checkpoint made');
+  await checkpoint(page, 'First words');
   await page.locator('#page', { hasText: 'Cells divide.' }).waitFor();
   await page.click('#history');
-  await page.locator('.versions button', { hasText: 'First words' }).waitFor();
+  await page.locator('.graph button', { hasText: 'First words' }).click();
   await page.locator('.detail', { hasText: 'Robin Vale' }).waitFor();
   await page.click('dialog >> text=Close');
   await page.click('text=Projects');

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { serve } from '../server/http.ts';
 import { Store } from '../server/store.ts';
+import { arrange } from '../web/graph.ts';
 
 let dir: string, url: string, server: ReturnType<typeof serve>;
 before(async () => {
@@ -49,7 +50,7 @@ test('a project holds papers, and both start with a version', async () => {
     mine.papers.map((p: any) => [p.id, p.title]),
     [[id, 'A paper']],
   );
-  const [first] = await call('GET', `/items/${id}/history`);
+  const [first] = (await call('GET', `/items/${id}/history`)).checkpoints;
   assert.equal(first.author, 'Ada Example');
   assert.match(fileOf(await call('GET', `/items/${id}`), 'paper.md').text, /Ada Example/);
 });
@@ -174,7 +175,7 @@ test('twenty saves at once all land', async () => {
 test('a version shows its changes by word and can be brought back', async () => {
   const { id, head } = await paper([{ name: 'a.md', text: 'The cat sat.\n' }]);
   assert.deepEqual(await call('POST', `/items/${id}/checkpoint`, { note: 'Cat' }), { made: true });
-  const [{ id: cat }] = await call('GET', `/items/${id}/history`);
+  const { current: cat } = await call('GET', `/items/${id}/history`);
   const next = await call('POST', `/items/${id}/save`, {
     base: head,
     files: [
@@ -192,26 +193,31 @@ test('a version shows its changes by word and can be brought back', async () => 
   assert.equal(changes[1].status, 'added');
   await call('PUT', `/items/${id}/title`, { title: 'New title' });
   const { head: now } = await call('GET', `/items/${id}`);
-  assert.equal(now, next.head, 'a new title leaves the files alone');
-  await call('POST', `/items/${id}/restore`, { base: head, version: cat }, 409);
-  await call('POST', `/items/${id}/restore`, { base: now, version: cat });
+  await call('POST', `/items/${id}/switch`, { base: next.head, to: cat, note: '' }, 409);
+  await call('POST', `/items/${id}/switch`, { base: now, to: cat }, 409);
+  await call('POST', `/items/${id}/switch`, { base: now, to: now, note: '' }, 404);
+  await call('POST', `/items/${id}/switch`, { base: now, to: cat, note: '' });
   const item = await call('GET', `/items/${id}`);
   assert.equal(fileOf(item, 'a.md').text, 'The cat sat.\n');
   assert.equal(fileOf(item, 'b.md'), undefined);
   assert.equal(item.title, 'New title');
   assert.equal(item.unrecorded, false);
-  const notes = (await call('GET', `/items/${id}/history`)).map((v: any) => v.note.replace(/ of .*/, ''));
-  assert.deepEqual(notes, ['Went back to the checkpoint', 'Before going back', 'Renamed to "New title"', 'Cat', 'Started the paper']);
+  const { current, checkpoints } = await call('GET', `/items/${id}/history`);
+  assert.equal(current, cat);
+  assert.deepEqual(
+    checkpoints.map((v: any) => v.note),
+    ['Started the paper', 'Cat', 'Edited a.md, b.md'],
+  );
 });
 
 test('saving makes no checkpoint until one is asked for', async () => {
   const { id, head } = await paper([{ name: 'a.md', text: 'x\n' }]);
   const later = await call('POST', `/items/${id}/save`, { base: head, files: [{ name: 'a.md', text: 'y\n' }] });
-  assert.equal((await call('GET', `/items/${id}/history`)).length, 1);
+  assert.equal((await call('GET', `/items/${id}/history`)).checkpoints.length, 1);
   assert.equal((await call('GET', `/items/${id}`)).unrecorded, true);
   assert.deepEqual(await call('POST', `/items/${id}/checkpoint`, {}), { made: true });
   assert.deepEqual(await call('POST', `/items/${id}/checkpoint`, {}), { made: false });
-  assert.equal((await call('GET', `/items/${id}/history`))[0].note, 'Edited a.md');
+  assert.equal((await call('GET', `/items/${id}/history`)).checkpoints[1].note, 'Edited a.md');
   // A browser that last saved before the checkpoint can carry on.
   const next = await call('POST', `/items/${id}/save`, { base: later.head, files: [{ name: 'b.md', text: 'z\n' }] });
   assert.equal(next.merged, false);
@@ -219,8 +225,8 @@ test('saving makes no checkpoint until one is asked for', async () => {
 
 test('the first version shows its changes too', async () => {
   const { id } = await paper();
-  const all = await call('GET', `/items/${id}/history`);
-  assert.equal((await call('GET', `/items/${id}/changes/${all.at(-1).id}`)).find((c: any) => c.name === 'paper.md').status, 'added');
+  const { current } = await call('GET', `/items/${id}/history`);
+  assert.equal((await call('GET', `/items/${id}/changes/${current}`)).find((c: any) => c.name === 'paper.md').status, 'added');
 });
 
 test('removing a paper takes it off the project but keeps its files', async () => {
@@ -252,4 +258,72 @@ test('unsafe names, ids and callers are refused', async () => {
   assert.equal(await raw({ origin: 'https://evil.example' }), 403);
   assert.equal(await raw({ 'content-type': 'text/plain' }, 'PUT'), 415);
   assert.equal((await fetch(url + '/..%2fsettings.json')).status, 404);
+});
+
+test('every branch stays, and an ordinary clone brings them all', async () => {
+  const { project, id } = await paper();
+  const record = async (text: string) => {
+    const { head } = await call('GET', `/items/${id}`);
+    await call('POST', `/items/${id}/save`, { base: head, files: [{ name: 'a.md', text }] });
+    await call('POST', `/items/${id}/checkpoint`, { note: text });
+    return (await call('GET', `/items/${id}/history`)).current;
+  };
+  const go = async (to: string) => call('POST', `/items/${id}/switch`, { base: (await call('GET', `/items/${id}`)).head, to });
+  const one = await record('one');
+  const two = await record('two');
+  await go(one);
+  assert.equal(fileOf(await call('GET', `/items/${id}`), 'a.md').text, 'one');
+  const three = await record('three');
+  await go(one);
+  await record('four');
+  await go(two);
+  const five = await record('five');
+  const { current, checkpoints } = await call('GET', `/items/${id}/history`);
+  assert.equal(current, five);
+  const parent = (note: string) => checkpoints.find((c: any) => c.note === note).parents[0];
+  assert.deepEqual([parent('two'), parent('three'), parent('four'), parent('five')], [one, one, one, two]);
+  const copy = join(dir, 'branches');
+  execFileSync('git', ['clone', '-q', join(dir, 'papers', id + '.git'), copy]);
+  const branches = execFileSync('git', ['-C', copy, 'branch', '-r', '--format=%(refname:short)']).toString().trim().split('\n');
+  assert.equal(branches.filter((b) => b.includes('line-')).length, 2, 'one branch for each line left behind');
+  assert.ok(branches.includes(`origin/line-${three.slice(0, 12)}`));
+  assert.ok((await call('GET', '/projects')).find((p: any) => p.id === project).papers.some((p: any) => p.id === id));
+});
+
+test('data from the first format keeps its newest title', async () => {
+  const old = join(dir, 'old');
+  const store = new Store(old);
+  await store.open();
+  const id = await store.createProject('Old title');
+  const repo = join(old, 'projects', id + '.git');
+  const { current } = await store.history(id);
+  await store.save(id, current, [{ name: 'a.md', data: Buffer.from('kept') }]);
+  // The first format recorded a new title as a checkpoint, and left the working files as they were.
+  const copy = join(dir, 'edit');
+  const git = (...args: string[]) => execFileSync('git', ['-C', copy, '-c', 'user.name=x', '-c', 'user.email=x@localhost', ...args]);
+  execFileSync('git', ['clone', '-q', repo, copy]);
+  await writeFile(join(copy, 'project.json'), (await readFile(join(copy, 'project.json'), 'utf8')).replace('Old title', 'New title'));
+  git('commit', '-qam', 'Renamed');
+  git('push', '-q', 'origin', 'main');
+  const settings = join(old, 'settings.json');
+  await writeFile(settings, (await readFile(settings, 'utf8')).replace('"format": 2', '"format": 1'));
+  assert.equal((await store.meta(id)).title, 'Old title');
+  await store.open();
+  assert.equal((await store.meta(id)).title, 'New title');
+  assert.deepEqual(await store.unrecorded(id), ['a.md']);
+  assert.match(await readFile(settings, 'utf8'), /"format": 2/);
+});
+
+test('the diagram keeps the current line straight, and nothing overlaps', () => {
+  const node = (id: string, ...parents: string[]) => ({ id, parents });
+  const spots = arrange([node('a'), node('b', 'a'), node('c', 'b'), node('d', 'a'), node('e', 'd'), node('f', 'c'), node('g', 'a')], 'e');
+  assert.deepEqual(
+    ['a', 'd', 'e'].map((n) => spots.get(n)),
+    [0, 1, 2].map((row) => ({ row, column: 0 })),
+  );
+  assert.deepEqual(
+    ['b', 'c', 'f'].map((n) => spots.get(n)),
+    [1, 2, 3].map((row) => ({ row, column: 1 })),
+  );
+  assert.deepEqual(spots.get('g'), { row: 1, column: 2 });
 });

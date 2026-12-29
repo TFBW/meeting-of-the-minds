@@ -33,11 +33,17 @@ repository holds its files, and a `paper.json` with its title and format. Removi
 The repositories use git's newer SHA-256 format, which some hosting sites do not accept.
 
 Work is saved to the server by itself, a moment after you stop typing, and the foot of the page says so. Until then it is
-kept in the browser, so a reload or a lost connection costs nothing. A **checkpoint** is the version you choose to record:
-it goes in the history with your note, and you can go back to it.
+kept in the browser, so a reload or a lost connection costs nothing. A **checkpoint** is a version you choose to record,
+with a comment.
 
-In each repository, the checkpoints are the `main` branch, which is what `git clone` copies. The automatic saves are under
-`refs/working/copy`.
+The working files are always based on one checkpoint. You can switch to any other, which replaces the working files with
+the ones it holds. Changes that are not in a checkpoint are recorded first, unless you choose to discard them. A new
+checkpoint made after switching to an older one starts a branch, and the later checkpoints stay where they were. The title
+and a project's list of papers are not affected by switching.
+
+In each repository, `main` is the checkpoint that the working files are based on. Every other line of checkpoints has a
+branch named `line-` and the start of its last version. `git clone` brings them all. The automatic saves are under
+`refs/working/copy`, which a clone leaves out.
 
 ## How it is put together
 

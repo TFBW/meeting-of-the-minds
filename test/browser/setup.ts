@@ -80,14 +80,15 @@ export async function paper(words: string) {
 }
 /** Records a checkpoint. */
 export async function checkpoint(page: Page, note: string) {
-  await page.fill('#note', note);
-  await Promise.all([page.waitForResponse('**/checkpoint'), page.click('#checkpoint')]);
-  await said(page, 'Checkpoint made');
-}
-/** Opens the list of checkpoints, and gives the names in it. */
-export async function checkpoints(page: Page): Promise<string[]> {
   await page.click('#history');
-  await page.locator('.versions li').first().waitFor();
-  await page.locator('.detail .about').waitFor();
-  return page.locator('.versions strong').allInnerTexts();
+  await page.fill('dialog textarea', note);
+  await page.click('text=Make checkpoint');
+  await page.locator('.graph .working', { hasText: 'No changes yet' }).waitFor();
+  await page.click('dialog >> text=Close');
+}
+/** Opens the checkpoint view, and gives the names in the diagram. */
+export async function checkpoints(page: Page): Promise<string[]> {
+  if (!(await page.locator('dialog.checkpoints[open]').count())) await page.click('#history');
+  await page.locator('dialog.checkpoints[open] .graph .working').waitFor();
+  return page.locator('.graph strong').allInnerTexts();
 }

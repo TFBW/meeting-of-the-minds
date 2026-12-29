@@ -11,7 +11,7 @@ export type Change = { name: string; data: Buffer | null }; // null removes the 
 export type Settled = { against: string; files: (Change | { name: string; theirs: true })[] };
 export type Author = { id: string; name: string };
 export type Entry = { name: string; oid: string; size: number };
-export type Version = { id: string; when: string; author: string; note: string; files: string[] };
+export type Version = { id: string; parents: string[]; when: string; author: string; note: string; files: string[] };
 /** A stretch both sides agree on, or a passage that both sides changed. */
 export type Passage = string | { mine: string; theirs: string };
 export type Clash = { name: string; passages: Passage[] } | { name: string; mine: 'changed' | 'removed'; theirs: 'changed' | 'removed' };
@@ -20,7 +20,10 @@ export type SaveResult = { head: string; merged: boolean } | { head: string; cla
 export class GitError extends Error {}
 
 const ENV = { PATH: process.env.PATH, HOME: '/nonexistent', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
-const CHECKPOINTS = 'refs/heads/main';
+/** The checkpoint that the working files are based on. When a switch leaves later checkpoints
+ *  behind, their last one gets a branch of its own under LINES, so none is ever lost. */
+const BASE = 'refs/heads/main';
+const LINES = 'refs/heads/line-';
 /** The files as they are now. It moves with every automatic save, and is apart from the
  *  checkpoints so that an ordinary clone holds only what the author chose to record. */
 const WORKING = 'refs/working/copy';
@@ -71,12 +74,12 @@ export async function create(repo: string, author: Author, files: Change[], note
   await run(repo, ['init', '--quiet', '--bare', '--object-format=sha256', '--initial-branch=main', '--template=', repo]);
   const tree = await writeTree(repo, null, files);
   const id = await writeCommit(repo, tree, [], author, note);
-  await run(repo, ['update-ref', CHECKPOINTS, id, '']);
+  await run(repo, ['update-ref', BASE, id, '']);
   return id;
 }
 
-/** The latest checkpoint. */
-export const checkpointed = (repo: string) => text(repo, ['rev-parse', '--verify', CHECKPOINTS]);
+/** The checkpoint that the working files are based on. */
+export const checkpointed = (repo: string) => text(repo, ['rev-parse', '--verify', BASE]);
 const workingRef = (repo: string) => text(repo, ['for-each-ref', '--format=%(objectname)', WORKING]);
 /** The latest save, which is the checkpoint until something has been saved after it. */
 export const head = async (repo: string) => (await workingRef(repo)) || (await checkpointed(repo));
@@ -84,8 +87,8 @@ export const head = async (repo: string) => (await workingRef(repo)) || (await c
 export async function hasVersion(repo: string, id: string): Promise<boolean> {
   if (!/^[0-9a-f]{64}$/.test(id)) return false;
   // Only versions the author can reach count, not leftovers from saves that clashed.
-  const within = async (ref: string) => (await run(repo, ['merge-base', '--is-ancestor', id, ref], { ok: [0, 1, 128] })).code === 0;
-  return (await within(CHECKPOINTS)) || within(WORKING);
+  const { out } = await run(repo, ['for-each-ref', '--count=1', `--contains=${id}`, 'refs/heads', WORKING], { ok: [0, 128, 129] });
+  return out.length > 0;
 }
 
 export async function list(repo: string, version: string): Promise<Entry[]> {
@@ -186,13 +189,26 @@ export async function save(repo: string, base: string, changes: Change[], author
   return { head: id, merged: current !== base };
 }
 
-/** Records files as a checkpoint. Gives false if it would be the same as the last one. */
-export async function checkpoint(repo: string, from: string, changes: Change[], author: Author, note: string): Promise<boolean> {
+/** Records the working files as a checkpoint, which becomes the one they are based on. */
+export async function checkpoint(repo: string, author: Author, note: string): Promise<string> {
   const last = await checkpointed(repo);
-  const tree = await writeTree(repo, from, changes);
-  if (tree === (await treeOf(repo, last))) return false;
-  await run(repo, ['update-ref', CHECKPOINTS, await writeCommit(repo, tree, [last], author, note), last]); // refuses if it moved
-  return true;
+  const id = await writeCommit(repo, await treeOf(repo, await head(repo)), [last], author, note);
+  await run(repo, ['update-ref', BASE, id, last]); // refuses if it moved
+  return id;
+}
+
+/** Makes another checkpoint the one that the working files are based on. */
+export async function rebase(repo: string, to: string): Promise<void> {
+  const last = await checkpointed(repo);
+  const lines = (await text(repo, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads']))
+    .split('\n')
+    .map((l) => l.split(' ') as [string, string]);
+  const tips = (await text(repo, ['merge-base', '--independent', to, ...lines.map(([, id]) => id)])).split('\n');
+  const wanted = new Map(tips.filter((t) => t !== to).map((t) => [LINES + t.slice(0, 12), t]));
+  const steps = [`update ${BASE} ${to} ${last}`];
+  for (const [ref, id] of lines) if (ref !== BASE && !wanted.delete(ref)) steps.push(`delete ${ref} ${id}`);
+  for (const [ref, id] of wanted) steps.push(`create ${ref} ${id}`);
+  await run(repo, ['update-ref', '--stdin'], { input: ['start', ...steps, 'commit', ''].join('\n') }); // all of it or none
 }
 
 /** Packs the many small objects that automatic saves leave, once there are enough of them. */
@@ -242,16 +258,27 @@ function passages(marked: string, tag: string): Passage[] {
 
 export const savedAt = async (repo: string) => text(repo, ['log', '-1', '--format=%aI', await head(repo)]);
 
-export async function history(repo: string, limit = 200): Promise<Version[]> {
-  const { out } = await run(repo, ['log', '-z', `--max-count=${limit}`, '--name-only', '--no-renames', '--format=%x01%H%x02%aI%x02%an%x02%B%x02', CHECKPOINTS]);
+/** Every checkpoint, each after the ones it came from. */
+export async function history(repo: string): Promise<Version[]> {
+  const { out } = await run(repo, [
+    'log',
+    '-z',
+    '--topo-order',
+    '--reverse',
+    '--branches',
+    '--name-only',
+    '--no-renames',
+    '--format=%x01%H%x02%P%x02%aI%x02%an%x02%B%x02',
+  ]);
   return out
     .toString()
     .split('\x01')
     .slice(1)
     .map((part) => {
-      const [id, when, author, note, files] = part.split('\x02');
+      const [id, parents, when, author, note, files] = part.split('\x02');
       return {
         id: id!,
+        parents: parents!.split(' ').filter(Boolean),
         when: when!,
         author: author!,
         note: note!.trim(),
@@ -319,8 +346,8 @@ async function words(repo: string, from: string, to: string, name: string): Prom
   return pieces;
 }
 
-export async function zip(repo: string, version: string, changes: Change[]): Promise<Buffer> {
-  return (await run(repo, ['archive', '--format=zip', await writeTree(repo, version, changes)])).out;
+export async function zip(repo: string, version: string): Promise<Buffer> {
+  return (await run(repo, ['archive', '--format=zip', version])).out;
 }
 
 export const isText = (name: string) => /\.(tex|md|bib|mmd|sty|cls|bst|txt|csv|json|yml|svg)$/i.test(name);

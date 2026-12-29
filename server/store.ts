@@ -53,6 +53,20 @@ export class Store {
   async open(): Promise<void> {
     await git.checkGit();
     for (const d of ['projects', 'papers', 'removed']) await mkdir(join(this.#dir, d), { recursive: true });
+    await this.#upgrade();
+  }
+
+  /** In format 1, the description that counted was the one in the last checkpoint. */
+  async #upgrade(): Promise<void> {
+    const settings = JSON.parse(await readFile(join(this.#dir, 'settings.json'), 'utf8').catch(() => '{"format":2}'));
+    if (settings.format !== 1) return;
+    for (const kind of ['project', 'paper'])
+      for (const name of await readdir(join(this.#dir, kind + 's'))) {
+        const repo = join(this.#dir, kind + 's', name);
+        const entry = (await git.list(repo, await git.checkpointed(repo))).find((e) => e.name === `${kind}.json`);
+        if (entry) await git.save(repo, await git.head(repo), [{ name: entry.name, data: (await git.read(repo, [entry.oid]))[0]! }], settings.author);
+      }
+    await this.#keepAuthor(settings.author);
   }
 
   async author(): Promise<git.Author> {
@@ -68,7 +82,7 @@ export class Store {
   }
   async #keepAuthor(author: git.Author) {
     const path = join(this.#dir, 'settings.json');
-    await writeFile(path + '.new', json({ format: 1, author }));
+    await writeFile(path + '.new', json({ format: 2, author }));
     await rename(path + '.new', path);
     return author;
   }
@@ -84,7 +98,7 @@ export class Store {
   async meta(id: string, version?: string): Promise<Meta> {
     const repo = await this.repo(id);
     const file = `${kindOf(id)}.json`;
-    const entry = (await git.list(repo, version ?? (await git.checkpointed(repo)))).find((e) => e.name === file);
+    const entry = (await git.list(repo, version ?? (await git.head(repo)))).find((e) => e.name === file);
     if (!entry) throw new Error(`${id} has no ${file}`);
     return JSON.parse((await git.read(repo, [entry.oid]))[0]!.toString());
   }
@@ -136,20 +150,20 @@ export class Store {
           },
     ];
     await git.create(join(this.#dir, 'papers', id + '.git'), author, files, 'Started the paper');
-    await this.#change(project, repo, `Added the paper "${meta.title}"`, (m) => ({ ...m, papers: [...(m.papers ?? []), id] }));
+    await this.#change(project, repo, (m) => ({ ...m, papers: [...(m.papers ?? []), id] }));
     return id;
   }
 
   retitle(id: string, title: unknown): Promise<void> {
     const t = checkTitle(title);
-    return this.repo(id).then((repo) => this.#change(id, repo, `Renamed to "${t}"`, (m) => ({ ...m, title: t })));
+    return this.repo(id).then((repo) => this.#change(id, repo, (m) => ({ ...m, title: t })));
   }
 
-  /** Changes the description file alone, in the checkpoints. The copy of it among the working files is never read. */
-  #change(id: string, repo: string, note: string, edit: (meta: Meta) => Meta): Promise<void> {
+  /** Changes the description file alone. The one among the working files is the one that counts, whichever checkpoint they are based on. */
+  #change(id: string, repo: string, edit: (meta: Meta) => Meta): Promise<void> {
     return git.inTurn(repo, async () => {
       const file = { name: `${kindOf(id)}.json`, data: json(edit(await this.meta(id))) };
-      await git.checkpoint(repo, await git.checkpointed(repo), [file], await this.author(), note);
+      await git.save(repo, await git.head(repo), [file], await this.author());
     });
   }
 
@@ -160,7 +174,7 @@ export class Store {
     const move = (path: string, name: string) => rename(path, join(this.#dir, 'removed', `${name}.${Date.now()}.git`));
     if (meta.project) {
       const project = await this.repo(meta.project).catch(ignoreMissing);
-      if (project) await this.#change(meta.project, project, `Removed the paper "${meta.title}"`, (m) => ({ ...m, papers: m.papers?.filter((p) => p !== id) }));
+      if (project) await this.#change(meta.project, project, (m) => ({ ...m, papers: m.papers?.filter((p) => p !== id) }));
     }
     for (const paper of meta.papers ?? []) {
       const path = await this.repo(paper).catch(ignoreMissing);
@@ -190,11 +204,17 @@ export class Store {
     return [...all.keys()].filter((name) => oid(then, name) !== oid(now, name));
   }
 
-  #description = async (id: string) => ({ name: `${kindOf(id)}.json`, data: json(await this.meta(id)) });
   /** The files as they are now. */
   async zip(id: string): Promise<Buffer> {
     const repo = await this.repo(id);
-    return git.zip(repo, await git.head(repo), [await this.#description(id)]);
+    return git.zip(repo, await git.head(repo));
+  }
+
+  /** All the checkpoints, and the one that the working files are based on. */
+  async history(id: string): Promise<{ current: string; checkpoints: git.Version[] }> {
+    const repo = await this.repo(id);
+    const [current, checkpoints] = await Promise.all([git.checkpointed(repo), git.history(repo)]);
+    return { current, checkpoints };
   }
 
   /** Records the working files as a checkpoint. Gives false if nothing changed since the last one. */
@@ -204,33 +224,34 @@ export class Store {
   }
   async #record(id: string, repo: string, note: string): Promise<boolean> {
     const names = await this.unrecorded(id);
-    if (!names.length) return false;
-    return git.checkpoint(repo, await git.head(repo), [await this.#description(id)], await this.author(), note || describe(names));
+    if (names.length) await git.checkpoint(repo, await this.author(), note || describe(names));
+    return names.length > 0;
   }
 
-  /** Brings back a checkpoint's files, but keeps the present title and list of papers. What was there gets a checkpoint first. */
-  async restore(id: string, base: string, version: string): Promise<string> {
+  /**
+   * Replaces the working files with those of a checkpoint, and carries on from there. The title
+   * and the list of papers stay as they are. Unrecorded changes have to be recorded or discarded.
+   */
+  async switch(id: string, base: string, to: string, leaving: { note: string } | 'discard' | null): Promise<string> {
     const repo = await this.repo(id);
     return git.inTurn(repo, async () => {
-      if (!(await git.hasVersion(repo, version))) throw new Problem(404, 'That version is not here.');
-      if ((await git.head(repo)) !== base) throw new Problem(409, 'Someone saved a newer version. Reload to see it first.');
-      await this.#record(id, repo, 'Before going back');
+      if (!(await git.history(repo)).some((v) => v.id === to)) throw new Problem(404, 'That checkpoint is not here.');
+      if ((await git.head(repo)) !== base) throw new Problem(409, 'Something newer was saved in another browser. Close this and look at it first.');
+      if (leaving !== 'discard' && (await this.unrecorded(id)).length) {
+        if (!leaving) throw new Problem(409, 'There are changes that are not in a checkpoint.');
+        await this.#record(id, repo, leaving.note);
+      }
       const file = `${kindOf(id)}.json`;
-      const [now, then] = await Promise.all([git.list(repo, base), git.list(repo, version)]);
+      const [now, then] = await Promise.all([git.list(repo, base), git.list(repo, to)]);
       const changed = then.filter((e) => e.name !== file && now.find((n) => n.name === e.name)?.oid !== e.oid);
       const data = await git.read(
         repo,
         changed.map((e) => e.oid),
       );
       const gone = now.filter((e) => !then.some((t) => t.name === e.name));
-      const when = (await git.history(repo, 10_000)).find((v) => v.id === version)!.when;
-      const result = await git.save(
-        repo,
-        base,
-        [...changed.map((e, i) => ({ name: e.name, data: data[i]! })), ...gone.map((e) => ({ name: e.name, data: null }))],
-        await this.author(),
-      );
-      await this.#record(id, repo, `Went back to the checkpoint of ${when.slice(0, 16).replace('T', ' ')}`);
+      const files = [...changed.map((e, i) => ({ name: e.name, data: data[i]! })), ...gone.map((e) => ({ name: e.name, data: null }))];
+      const result = await git.save(repo, base, files, await this.author());
+      await git.rebase(repo, to);
       return result.head;
     });
   }

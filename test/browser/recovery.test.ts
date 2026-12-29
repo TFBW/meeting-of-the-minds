@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { test } from 'node:test';
-import { checkpoint, checkpoints, down, go, paper, person, ready, said, saved, text, typeAt, up } from './setup.ts';
+import { down, go, paper, person, ready, said, saved, text, typeAt, up } from './setup.ts';
 
 test('unsaved words survive a reload', async () => {
   const { page, id } = await paper('One.');
@@ -41,24 +40,4 @@ test("a save whose answer was lost is not mistaken for someone else's", async ()
   const other = await person();
   await go(other, id);
   assert.equal(await text(other), 'One. Two. Three.');
-});
-
-test('checkpoints, and going back to one', async () => {
-  const { page } = await paper('Good words.');
-  await checkpoint(page, 'Good');
-  assert.equal(await page.isDisabled('#checkpoint'), true);
-  await page.locator('.cm-content').fill('Bad words.');
-  await checkpoint(page, '');
-  await page.locator('.cm-content').fill('Bad words, not in a checkpoint.');
-  assert.deepEqual(await checkpoints(page), ['Since the last checkpoint', 'Edited paper.md', 'Good', 'Started the paper']);
-  await page.locator('.detail ins', { hasText: 'not in a checkpoint' }).waitFor();
-  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, 'history.png') });
-  await page.locator('.versions button', { hasText: 'Good' }).click();
-  await page.locator('ins', { hasText: 'Good words.' }).waitFor();
-  await page.click('text=Go back to this checkpoint');
-  await page.locator('dialog.wide').waitFor({ state: 'detached' });
-  assert.equal(await text(page), 'Good words.');
-  const [now, before] = await checkpoints(page);
-  assert.match(now!, /^Went back to the checkpoint of /);
-  assert.equal(before, 'Before going back');
 });

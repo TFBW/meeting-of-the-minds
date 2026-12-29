@@ -19,7 +19,8 @@ import {
 import { render, parseBib, describe, fullEntry, findFile, esc } from '../shared/render.js';
 import { call, fetchFile, base64, when, Unreachable } from './api.ts';
 import { keep, recall } from './local.ts';
-import { showHistory, settle } from './dialogs.ts';
+import { settle } from './dialogs.ts';
+import { showCheckpoints } from './checkpoints.ts';
 
 const $ = (id) => document.getElementById(id),
   page = $('page');
@@ -51,8 +52,7 @@ let title = '',
   keeps = true,
   trouble = '',
   undecided = false, // both sides changed a passage, and the author has not chosen yet
-  unrecorded = false, // something was saved since the last checkpoint
-  told = '';
+  unrecorded = false; // something was saved since the last checkpoint
 const firstDraft = () => {
   const all = [...files.keys()].filter((n) => DRAFT.test(n));
   return all.find((n) => n.startsWith('paper.')) ?? all[0] ?? '';
@@ -147,18 +147,12 @@ function soonSave() {
 function status() {
   const waiting = pending(),
     kept = keeps ? 'Your changes are kept in this browser.' : 'This browser is not keeping a copy, so leave this page open.';
-  $('checkpoint').disabled = !waiting && !unrecorded;
+  $('history').classList.toggle('more', waiting || unrecorded);
+  $('history').title = waiting || unrecorded ? 'There are changes since the last checkpoint' : 'Nothing has changed since the last checkpoint';
   $('choose').hidden = !undecided;
-  $('saved').textContent = waiting && trouble ? `${trouble} ${kept}` : told || (waiting ? 'Saving' : `Saved ${savedAt ? when(savedAt) : ''}`);
+  $('saved').textContent = waiting && trouble ? `${trouble} ${kept}` : waiting ? 'Saving' : `Saved ${savedAt ? when(savedAt) : ''}`;
   $('saved').classList.toggle('bad', waiting && !!trouble);
 }
-/** Shows a message in place of the save state for a few seconds. */
-function tell(text) {
-  told = text;
-  status();
-  setTimeout(() => told === text && ((told = ''), status()), 4000);
-}
-
 class Undecided extends Error {}
 /** Gives true once everything written so far is saved. Only asks the author to choose if `asking`. */
 async function save(asking) {
@@ -983,22 +977,6 @@ function ask(title, text, yes) {
 
 /* ---------- versions ---------- */
 $('choose').onclick = () => save(true);
-async function checkpoint() {
-  if ($('checkpoint').disabled) return;
-  if (!(await save(true))) return;
-  await serially(async () => {
-    try {
-      const { made } = await call('POST', `/items/${id}/checkpoint`, { note: $('note').value });
-      $('note').value = '';
-      unrecorded = false;
-      tell(made ? 'Checkpoint made' : 'Nothing has changed since the last checkpoint');
-    } catch (e) {
-      say(e.message);
-    }
-  });
-}
-$('checkpoint').onclick = checkpoint;
-$('note').onkeydown = (e) => e.key === 'Enter' && checkpoint();
 addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
     e.preventDefault(); // saving is automatic, but the habit does no harm
@@ -1007,16 +985,35 @@ addEventListener('keydown', (e) => {
 });
 const say = (text) => ask('That did not work', text, 'OK');
 $('history').onclick = async () => {
-  if (!(await save(true))) return say(trouble);
+  const saveFirst = async () => {
+    if (!(await save(true))) throw Error(trouble);
+  };
+  /** Waits for its turn, and shows a failure in the view instead of beside the save state. */
+  const exchange = async (job) => {
+    let failure;
+    await serially(() => job().catch((e) => (failure = e)));
+    if (failure) throw failure;
+  };
   try {
-    await showHistory(id, unrecorded, async (version) => {
-      if (!(await save(true))) throw Error(trouble);
-      const sent = stamps(files.values());
-      await call('POST', `/items/${id}/restore`, { base: head, version: version.id });
-      await adopt(sent);
-      savedAt = new Date().toISOString();
-      unrecorded = false;
-      later();
+    await saveFirst();
+    await showCheckpoints(id, {
+      async record(note) {
+        await saveFirst();
+        await exchange(async () => {
+          await call('POST', `/items/${id}/checkpoint`, { note });
+          unrecorded = false;
+        });
+      },
+      async change(to, leaving) {
+        await saveFirst();
+        await exchange(async () => {
+          const sent = stamps(files.values());
+          await call('POST', `/items/${id}/switch`, { base: head, to, ...leaving });
+          await adopt(sent);
+          savedAt = new Date().toISOString();
+          unrecorded = false;
+        });
+      },
     });
   } catch (e) {
     say(e.message);
