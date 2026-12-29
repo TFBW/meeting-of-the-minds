@@ -65,7 +65,6 @@ test('saving records text, binary files and removals', async () => {
   const bytes = Buffer.from([0, 255, 10, 13, 10, 7]);
   const one = await call('POST', `/items/${id}/save`, {
     base: head,
-    note: 'Figure',
     files: [
       { name: 'fig 1.png', data: bytes.toString('base64') },
       { name: 'notes.md', text: 'one\r\ntwo\n' },
@@ -80,7 +79,6 @@ test('saving records text, binary files and removals', async () => {
   await call('POST', `/items/${id}/save`, { base: one.head, files: [{ name: 'notes.md', removed: true }] });
   item = await call('GET', `/items/${id}`);
   assert.equal(fileOf(item, 'notes.md'), undefined);
-  assert.equal((await call('GET', `/items/${id}/history`))[1].note, 'Figure');
 });
 
 test('saving nothing new makes no version', async () => {
@@ -175,6 +173,8 @@ test('twenty saves at once all land', async () => {
 
 test('a version shows its changes by word and can be brought back', async () => {
   const { id, head } = await paper([{ name: 'a.md', text: 'The cat sat.\n' }]);
+  assert.deepEqual(await call('POST', `/items/${id}/checkpoint`, { note: 'Cat' }), { made: true });
+  const [{ id: cat }] = await call('GET', `/items/${id}/history`);
   const next = await call('POST', `/items/${id}/save`, {
     base: head,
     files: [
@@ -182,7 +182,7 @@ test('a version shows its changes by word and can be brought back', async () => 
       { name: 'b.md', text: 'new\n' },
     ],
   });
-  const changes = await call('GET', `/items/${id}/changes/${next.head}`);
+  const changes = await call('GET', `/items/${id}/changes/working`);
   assert.deepEqual(changes[0].pieces, [
     { kind: 'same', text: 'The ' },
     { kind: 'removed', text: 'cat' },
@@ -192,12 +192,29 @@ test('a version shows its changes by word and can be brought back', async () => 
   assert.equal(changes[1].status, 'added');
   await call('PUT', `/items/${id}/title`, { title: 'New title' });
   const { head: now } = await call('GET', `/items/${id}`);
-  await call('POST', `/items/${id}/restore`, { base: next.head, version: head }, 409);
-  await call('POST', `/items/${id}/restore`, { base: now, version: head });
+  assert.equal(now, next.head, 'a new title leaves the files alone');
+  await call('POST', `/items/${id}/restore`, { base: head, version: cat }, 409);
+  await call('POST', `/items/${id}/restore`, { base: now, version: cat });
   const item = await call('GET', `/items/${id}`);
   assert.equal(fileOf(item, 'a.md').text, 'The cat sat.\n');
   assert.equal(fileOf(item, 'b.md'), undefined);
   assert.equal(item.title, 'New title');
+  assert.equal(item.unrecorded, false);
+  const notes = (await call('GET', `/items/${id}/history`)).map((v: any) => v.note.replace(/ of .*/, ''));
+  assert.deepEqual(notes, ['Went back to the checkpoint', 'Before going back', 'Renamed to "New title"', 'Cat', 'Started the paper']);
+});
+
+test('saving makes no checkpoint until one is asked for', async () => {
+  const { id, head } = await paper([{ name: 'a.md', text: 'x\n' }]);
+  const later = await call('POST', `/items/${id}/save`, { base: head, files: [{ name: 'a.md', text: 'y\n' }] });
+  assert.equal((await call('GET', `/items/${id}/history`)).length, 1);
+  assert.equal((await call('GET', `/items/${id}`)).unrecorded, true);
+  assert.deepEqual(await call('POST', `/items/${id}/checkpoint`, {}), { made: true });
+  assert.deepEqual(await call('POST', `/items/${id}/checkpoint`, {}), { made: false });
+  assert.equal((await call('GET', `/items/${id}/history`))[0].note, 'Edited a.md');
+  // A browser that last saved before the checkpoint can carry on.
+  const next = await call('POST', `/items/${id}/save`, { base: later.head, files: [{ name: 'b.md', text: 'z\n' }] });
+  assert.equal(next.merged, false);
 });
 
 test('the first version shows its changes too', async () => {
@@ -216,6 +233,7 @@ test('removing a paper takes it off the project but keeps its files', async () =
 
 test('ordinary git can copy a paper with its history', async () => {
   const { id } = await paper([{ name: 'a.md', text: 'x\n' }]);
+  await call('POST', `/items/${id}/checkpoint`, { note: 'One' });
   const copy = join(dir, 'copy');
   execFileSync('git', ['clone', '-q', join(dir, 'papers', id + '.git'), copy]);
   assert.equal(execFileSync('git', ['-C', copy, 'log', '--oneline']).toString().trim().split('\n').length, 2);

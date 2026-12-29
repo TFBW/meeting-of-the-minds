@@ -13,7 +13,8 @@
       <h1 id="title"></h1>
       <nav id="files" aria-label="Files"></nav>
       <button id="add">Add files</button><button id="new">New file</button
-      ><input id="note" maxlength="500" aria-label="Note for the next version" placeholder="What changed? (optional)" /><button id="save" disabled>Save</button
+      ><input id="note" maxlength="500" aria-label="Note for the next checkpoint" placeholder="What changed? (optional)" /><button id="checkpoint" disabled>
+        Checkpoint</button
       ><input id="pick" type="file" multiple hidden />
     </div>
     <div id="tools" role="toolbar" aria-label="Writing tools">
@@ -30,6 +31,7 @@
         <option value="numbers">Cite as [1]</option>
         <option value="names">Cite as Name, year</option>
       </select>
+      <button id="remove" hidden>Remove file</button>
     </div>
     <main>
       <section id="edit" aria-label="Editor">
@@ -43,7 +45,7 @@
     </main>
     <div id="foot">
       <span id="state" role="status">Starting</span><button id="issues" hidden></button><span class="end" id="saved" role="status"></span
-      ><button id="history">Version history</button><button id="download">Download</button>
+      ><button id="choose" hidden>Choose</button><button id="history">Checkpoints</button><button id="download">Download</button>
     </div>
     <div id="stopped" role="alert" hidden>
       <p></p>

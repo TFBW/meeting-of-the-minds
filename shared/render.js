@@ -692,7 +692,7 @@ export function parseBib(src) {
     if (type === 'comment' || type === 'preamble') continue;
     let s = b[0],
       i = 0;
-    const e = { type, fields: {} };
+    const e = { type, fields: {}, start: m.index, end: b[1] };
     if (type !== 'string') {
       const c = s.indexOf(',');
       if (c < 0) continue;
@@ -785,7 +785,7 @@ function shortNames(e) {
   return p.length > 2 || p[1]?.others ? p[0].last + ' et al.' : p.map((x) => x.last).join(' and ');
 }
 export const describe = (e) => `${shortNames(e)}, ${yearOf(e)}`;
-function fullEntry(e) {
+export function fullEntry(e) {
   const f = e.fields,
     p = people(f.author ?? f.editor),
     names = p.map((x) =>

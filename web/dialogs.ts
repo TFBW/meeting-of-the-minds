@@ -1,18 +1,19 @@
-// The version history, and the questions asked when two people changed the same passage.
+// The checkpoints, and the questions asked when two people changed the same passage.
 import { call, el, when, type Clash, type FileChange, type Passage, type Version } from './api.ts';
 
-/** Shows the versions of an item. Calls `restore` with the one the author wants back. */
-export async function showHistory(id: string, restore: (version: Version) => Promise<void>) {
+/** Shows the checkpoints of an item, after any changes that are not in one yet. Calls `restore` with the one the author wants back. */
+export async function showHistory(id: string, unrecorded: boolean, restore: (version: Version) => Promise<void>) {
   const versions = await call<Version[]>('GET', `/items/${id}/history`);
+  if (unrecorded) versions.unshift({ id: 'working', when: '', author: '', note: 'Since the last checkpoint', files: [] });
   const list = el('ol', { className: 'versions' });
   const detail = el('div', { className: 'detail', tabIndex: 0 });
   const dialog = el(
     'dialog',
     { className: 'wide' },
-    el('header', {}, el('h2', { textContent: 'Version history' }), el('button', { textContent: 'Close', onclick: () => dialog.close() })),
+    el('header', {}, el('h2', { textContent: 'Checkpoints' }), el('button', { textContent: 'Close', onclick: () => dialog.close() })),
     el('div', { className: 'split' }, list, detail),
   );
-  dialog.setAttribute('aria-label', 'Version history');
+  dialog.setAttribute('aria-label', 'Checkpoints');
   dialog.onclose = () => dialog.remove();
   let wanted = '';
   const show = async (version: Version, button: HTMLButtonElement) => {
@@ -26,7 +27,7 @@ export async function showHistory(id: string, restore: (version: Version) => Pro
       parts = [el('p', { className: 'bad', textContent: (e as Error).message })];
     }
     if (wanted !== version.id) return;
-    const back = el('button', { textContent: 'Go back to this version' });
+    const back = el('button', { textContent: 'Go back to this checkpoint' });
     back.onclick = async () => {
       back.disabled = true;
       try {
@@ -41,8 +42,10 @@ export async function showHistory(id: string, restore: (version: Version) => Pro
       el(
         'div',
         { className: 'about' },
-        el('p', { textContent: `${version.author || 'You'}, ${when(version.when)}` }),
-        ...(version === versions[0] ? [el('p', { textContent: 'This is the current version.' })] : [back]),
+        el('p', {
+          textContent: version.when ? `${version.author || 'You'}, ${when(version.when)}` : 'These changes are saved, but are not in a checkpoint yet.',
+        }),
+        ...(version !== versions[0] ? [back] : version.when ? [el('p', { textContent: 'Nothing has changed since this checkpoint.' })] : []),
       ),
       ...(parts.length ? parts : [el('p', { textContent: 'No files changed. Only the title or the list of papers did.' })]),
     );
@@ -53,7 +56,7 @@ export async function showHistory(id: string, restore: (version: Version) => Pro
       'button',
       { onclick: () => void show(version, button) },
       el('strong', { textContent: version.note }),
-      el('span', { textContent: when(version.when) }),
+      el('span', { textContent: version.when ? when(version.when) : 'Not in a checkpoint yet' }),
     );
     list.append(el('li', {}, button));
     if (!i) void show(version, button);
@@ -124,7 +127,7 @@ export function settle(clashes: Clash[]): Promise<Answer[] | null> {
     'dialog',
     { className: 'wide clashes' },
     el('header', {}, el('h2', { textContent: 'The same passage was changed twice' })),
-    el('p', { textContent: 'A newer version was saved while you were writing. Everything else fits together. Choose what to keep here.' }),
+    el('p', { textContent: 'It was also changed in another browser. Everything else fits together. Choose what to keep here.' }),
     form,
   );
   document.body.append(dialog);

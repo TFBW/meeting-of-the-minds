@@ -20,7 +20,10 @@ export type SaveResult = { head: string; merged: boolean } | { head: string; cla
 export class GitError extends Error {}
 
 const ENV = { PATH: process.env.PATH, HOME: '/nonexistent', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
-const BRANCH = 'refs/heads/main';
+const CHECKPOINTS = 'refs/heads/main';
+/** The files as they are now. It moves with every automatic save, and is apart from the
+ *  checkpoints so that an ordinary clone holds only what the author chose to record. */
+const WORKING = 'refs/working/copy';
 
 type Options = { input?: Buffer | string; env?: Record<string, string>; ok?: number[] };
 
@@ -68,16 +71,21 @@ export async function create(repo: string, author: Author, files: Change[], note
   await run(repo, ['init', '--quiet', '--bare', '--object-format=sha256', '--initial-branch=main', '--template=', repo]);
   const tree = await writeTree(repo, null, files);
   const id = await writeCommit(repo, tree, [], author, note);
-  await run(repo, ['update-ref', BRANCH, id, '']);
+  await run(repo, ['update-ref', CHECKPOINTS, id, '']);
   return id;
 }
 
-export const head = (repo: string) => text(repo, ['rev-parse', '--verify', BRANCH]);
+/** The latest checkpoint. */
+export const checkpointed = (repo: string) => text(repo, ['rev-parse', '--verify', CHECKPOINTS]);
+const workingRef = (repo: string) => text(repo, ['for-each-ref', '--format=%(objectname)', WORKING]);
+/** The latest save, which is the checkpoint until something has been saved after it. */
+export const head = async (repo: string) => (await workingRef(repo)) || (await checkpointed(repo));
 
 export async function hasVersion(repo: string, id: string): Promise<boolean> {
   if (!/^[0-9a-f]{64}$/.test(id)) return false;
   // Only versions the author can reach count, not leftovers from saves that clashed.
-  return (await run(repo, ['merge-base', '--is-ancestor', id, BRANCH], { ok: [0, 1, 128] })).code === 0;
+  const within = async (ref: string) => (await run(repo, ['merge-base', '--is-ancestor', id, ref], { ok: [0, 1, 128] })).code === 0;
+  return (await within(CHECKPOINTS)) || within(WORKING);
 }
 
 export async function list(repo: string, version: string): Promise<Entry[]> {
@@ -139,7 +147,8 @@ const treeOf = (repo: string, version: string) => text(repo, ['rev-parse', `${ve
  * passages are merged. If both changed the same passage, nothing is saved and the clashes are
  * returned for the author to settle.
  */
-export async function save(repo: string, base: string, changes: Change[], author: Author, note: string, settled?: Settled): Promise<SaveResult> {
+export async function save(repo: string, base: string, changes: Change[], author: Author, settled?: Settled): Promise<SaveResult> {
+  const note = 'Saved';
   const current = await head(repo);
   let tree = await writeTree(repo, base, changes);
   if (current !== base) {
@@ -173,9 +182,21 @@ export async function save(repo: string, base: string, changes: Change[], author
   }
   if (tree === (await treeOf(repo, current))) return { head: current, merged: current !== base };
   const id = await writeCommit(repo, tree, [current], author, note);
-  await run(repo, ['update-ref', BRANCH, id, current]); // refuses if the branch moved
+  await run(repo, ['update-ref', WORKING, id, await workingRef(repo)]);
   return { head: id, merged: current !== base };
 }
+
+/** Records files as a checkpoint. Gives false if it would be the same as the last one. */
+export async function checkpoint(repo: string, from: string, changes: Change[], author: Author, note: string): Promise<boolean> {
+  const last = await checkpointed(repo);
+  const tree = await writeTree(repo, from, changes);
+  if (tree === (await treeOf(repo, last))) return false;
+  await run(repo, ['update-ref', CHECKPOINTS, await writeCommit(repo, tree, [last], author, note), last]); // refuses if it moved
+  return true;
+}
+
+/** Packs the many small objects that automatic saves leave, once there are enough of them. */
+export const tidy = (repo: string) => run(repo, ['-c', 'gc.auto=2000', '-c', 'gc.autoDetach=false', 'gc', '--auto', '--quiet']);
 
 async function clash(repo: string, name: string, base: string, theirs: string, mine: string): Promise<Clash> {
   const at = async (version: string) => {
@@ -219,8 +240,10 @@ function passages(marked: string, tag: string): Passage[] {
   return found;
 }
 
+export const savedAt = async (repo: string) => text(repo, ['log', '-1', '--format=%aI', await head(repo)]);
+
 export async function history(repo: string, limit = 200): Promise<Version[]> {
-  const { out } = await run(repo, ['log', '-z', `--max-count=${limit}`, '--name-only', '--no-renames', '--format=%x01%H%x02%aI%x02%an%x02%B%x02', BRANCH]);
+  const { out } = await run(repo, ['log', '-z', `--max-count=${limit}`, '--name-only', '--no-renames', '--format=%x01%H%x02%aI%x02%an%x02%B%x02', CHECKPOINTS]);
   return out
     .toString()
     .split('\x01')
@@ -243,9 +266,9 @@ export async function history(repo: string, limit = 200): Promise<Version[]> {
 export type Piece = { kind: 'same' | 'added' | 'removed'; text: string };
 export type FileChange = { name: string; status: 'added' | 'removed' | 'changed'; pieces?: Piece[] };
 
-/** What one version changed, compared with the one before it, word by word. */
-export async function changes(repo: string, version: string): Promise<FileChange[]> {
-  const parent = (await text(repo, ['rev-list', '--parents', '-n1', version])).split(' ')[1];
+/** What one version changed, word by word, compared with `since` or else the one before it. */
+export async function changes(repo: string, version: string, since?: string): Promise<FileChange[]> {
+  const parent = since ?? (await text(repo, ['rev-list', '--parents', '-n1', version])).split(' ')[1];
   const from = parent ?? (await text(repo, ['hash-object', '-t', 'tree', '--stdin'], { input: '' }));
   const { out } = await run(repo, ['diff-tree', '-r', '-z', '--no-renames', '--name-status', from, version]);
   const parts = out.toString().split('\0').filter(Boolean);
@@ -296,8 +319,8 @@ async function words(repo: string, from: string, to: string, name: string): Prom
   return pieces;
 }
 
-export async function zip(repo: string, version: string): Promise<Buffer> {
-  return (await run(repo, ['archive', '--format=zip', version])).out;
+export async function zip(repo: string, version: string, changes: Change[]): Promise<Buffer> {
+  return (await run(repo, ['archive', '--format=zip', await writeTree(repo, version, changes)])).out;
 }
 
-export const isText = (name: string) => /\.(tex|md|bib|mmd|sty|cls|bst|txt|csv|json|yml)$/i.test(name);
+export const isText = (name: string) => /\.(tex|md|bib|mmd|sty|cls|bst|txt|csv|json|yml|svg)$/i.test(name);

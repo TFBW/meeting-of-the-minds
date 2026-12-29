@@ -2,7 +2,7 @@
 
 A place to write, share, publish and review scientific work without a journal in the middle.
 
-This is step 1 of the prototype: projects, papers, saving and version history, for one person on one computer.
+This is step 1 of the prototype: projects, papers, automatic saving and checkpoints, for one person on one computer.
 There is no sign-in yet, so the server answers only to the computer it runs on.
 
 ## Run it
@@ -32,7 +32,12 @@ A project's repository holds its notes and files, and a `project.json` with its 
 repository holds its files, and a `paper.json` with its title and format. Removing something moves it to `data/removed/`.
 The repositories use git's newer SHA-256 format, which some hosting sites do not accept.
 
-Words not yet saved are kept in the browser, and are still there after a reload or a lost connection.
+Work is saved to the server by itself, a moment after you stop typing, and the foot of the page says so. Until then it is
+kept in the browser, so a reload or a lost connection costs nothing. A **checkpoint** is the version you choose to record:
+it goes in the history with your note, and you can go back to it.
+
+In each repository, the checkpoints are the `main` branch, which is what `git clone` copies. The automatic saves are under
+`refs/working/copy`.
 
 ## How it is put together
 
@@ -45,7 +50,7 @@ Words not yet saved are kept in the browser, and are still there after a reload 
 The browser does as much of the work as it can. The server has the last word on what is saved.
 
 When saving, the browser sends the files that changed and the version they started from. If someone saved in between, the
-server combines the two. If both changed the same passage, it saves nothing and the browser asks the author to choose.
+server combines the two. If both changed the same passage, it saves nothing, and the page says so until the author chooses.
 
 ## Check it
 

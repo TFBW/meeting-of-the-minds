@@ -2,7 +2,16 @@
 export type Passage = string | { mine: string; theirs: string };
 export type Clash = { name: string; passages?: Passage[]; mine?: string; theirs?: string };
 export type FileData = { name: string; text?: string; oid?: string; size?: number };
-export type Item = { id: string; kind: 'project' | 'paper'; title: string; project?: string; head: string; saved: string; files: FileData[] };
+export type Item = {
+  id: string;
+  kind: 'project' | 'paper';
+  title: string;
+  project?: string;
+  head: string;
+  saved: string;
+  unrecorded: boolean;
+  files: FileData[];
+};
 export type Version = { id: string; when: string; author: string; note: string; files: string[] };
 export type FileChange = { name: string; status: 'added' | 'removed' | 'changed'; pieces?: { kind: 'same' | 'added' | 'removed'; text: string }[] };
 export type Card = { id: string; title: string; saved: string; files: number; papers: Card[] };

@@ -95,6 +95,10 @@ main {
     Consolas,
     monospace !important;
 }
+#asset p {
+  margin: 0;
+  color: var(--soft);
+}
 #asset {
   flex: 1;
   display: grid;
@@ -103,16 +107,6 @@ main {
   padding: 24px;
   text-align: center;
   overflow: auto;
-}
-#asset img {
-  max-width: 100%;
-  max-height: 50vh;
-  background: #fff;
-  margin: auto;
-}
-#asset button {
-  border-color: var(--line);
-  justify-self: center;
 }
 #scroll {
   overflow-y: auto;
@@ -487,13 +481,13 @@ a {
   text-underline-offset: 3px;
   flex: none;
 }
-#bar #save {
+#bar #checkpoint {
   background: #fff;
   color: #0b3a66;
   font-weight: 600;
   min-width: 76px;
 }
-#bar #save:hover:enabled {
+#bar #checkpoint:hover:enabled {
   background: #dcebf8;
 }
 input {
@@ -653,4 +647,18 @@ dialog.wide form {
   #bar input {
     flex: 1 1 160px;
   }
+}
+
+/* ---------- files that are not papers ---------- */
+#page .whole {
+  display: block;
+  margin: auto;
+  max-width: 100%;
+}
+#page .entry {
+  margin: 0 0 14px;
+}
+#page .entry code {
+  color: var(--soft);
+  font-size: 14px;
 }

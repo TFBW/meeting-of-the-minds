@@ -34,8 +34,7 @@ async function item(store: Store, id: string, version?: string) {
   const repo = await store.repo(id);
   const at = version ?? (await git.head(repo));
   if (version && !(await git.hasVersion(repo, version))) throw new Problem(404, 'That version is not here.');
-  const meta = await store.meta(id, at);
-  const [last] = await git.history(repo, 1);
+  const meta = await store.meta(id);
   const entries = (await git.list(repo, at)).filter((e) => e.name !== `${kindOf(id)}.json`);
   const texts = entries.filter((e) => git.isText(e.name));
   const contents = await git.read(
@@ -48,7 +47,8 @@ async function item(store: Store, id: string, version?: string) {
     title: meta.title,
     project: meta.project,
     head: at,
-    saved: last!.when,
+    saved: await git.savedAt(repo),
+    unrecorded: (await store.unrecorded(id)).length > 0,
     files: entries.map((e) =>
       git.isText(e.name) ? { name: e.name, text: contents[texts.indexOf(e)]!.toString() } : { name: e.name, size: e.size, oid: e.oid },
     ),
@@ -84,21 +84,18 @@ const ROUTES: Route[] = [
     },
   ],
   ['GET', new RegExp(`^${ONE}$`), ({ store, params, query }) => item(store, params[0]!, query.get('version') ?? undefined)],
-  ['PUT', new RegExp(`^${ONE}/title$`), async ({ store, params, body }) => ({ head: await store.retitle(params[0]!, (await body()).title) })],
+  ['PUT', new RegExp(`^${ONE}/title$`), async ({ store, params, body }) => (await store.retitle(params[0]!, (await body()).title), {})],
   ['POST', new RegExp(`^${ONE}/remove$`), async ({ store, params }) => (await store.remove(params[0]!), {})],
   [
     'POST',
     new RegExp(`^${ONE}/save$`),
     async ({ store, params, body }) => {
-      const { base, note, files, settled } = await body();
+      const { base, files, settled } = await body();
       if (typeof base !== 'string' || !Array.isArray(files) || (settled && !Array.isArray(settled.files))) throw new Problem(400, 'That save was incomplete.');
       return store.save(
         params[0]!,
         base,
         files.map(readChange),
-        String(note ?? '')
-          .trim()
-          .slice(0, 500),
         settled && {
           against: String(settled.against),
           files: settled.files.map((f: any) => (f?.theirs === true ? { name: checkName(f.name), theirs: true } : readChange(f))),
@@ -106,14 +103,24 @@ const ROUTES: Route[] = [
       );
     },
   ],
+  [
+    'POST',
+    new RegExp(`^${ONE}/checkpoint$`),
+    async ({ store, params, body }) => {
+      const note = String((await body()).note ?? '');
+      return { made: await store.checkpoint(params[0]!, note.trim().slice(0, 500)) };
+    },
+  ],
   ['GET', new RegExp(`^${ONE}/history$`), async ({ store, params }) => git.history(await store.repo(params[0]!))],
   [
     'GET',
-    new RegExp(`^${ONE}/changes/([0-9a-f]+)$`),
+    new RegExp(`^${ONE}/changes/([0-9a-f]+|working)$`),
     async ({ store, params }) => {
       const repo = await store.repo(params[0]!);
-      if (!(await git.hasVersion(repo, params[1]!))) throw new Problem(404, 'That version is not here.');
-      return (await git.changes(repo, params[1]!)).filter((c) => !/^(project|paper)\.json$/.test(c.name));
+      const working = params[1] === 'working';
+      if (!working && !(await git.hasVersion(repo, params[1]!))) throw new Problem(404, 'That version is not here.');
+      const found = working ? git.changes(repo, await git.head(repo), await git.checkpointed(repo)) : git.changes(repo, params[1]!);
+      return (await found).filter((c) => !/^(project|paper)\.json$/.test(c.name));
     },
   ],
   [
@@ -144,7 +151,6 @@ const ROUTES: Route[] = [
     'GET',
     new RegExp(`^${ONE}/download$`),
     async ({ store, params, res }) => {
-      const repo = await store.repo(params[0]!);
       const { title } = await store.meta(params[0]!);
       const name =
         title
@@ -153,7 +159,7 @@ const ROUTES: Route[] = [
           .trim()
           .replace(/\s+/g, '-')
           .slice(0, 60) || 'project';
-      send(res, 200, 'application/zip', await git.zip(repo, await git.head(repo)), { 'content-disposition': `attachment; filename="${name}.zip"` });
+      send(res, 200, 'application/zip', await store.zip(params[0]!), { 'content-disposition': `attachment; filename="${name}.zip"` });
     },
   ],
 ];

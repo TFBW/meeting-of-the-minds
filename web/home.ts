@@ -132,7 +132,8 @@ $('sample').onclick = () =>
         from ? { name, data: await base64(await (await fetch('/' + from)).blob()) } : { name, text },
       ),
     );
-    await call('POST', `/items/${id}/save`, { base: (await call('GET', `/items/${id}`)).head, files, note: 'Added the sample text' });
+    await call('POST', `/items/${id}/save`, { base: (await call('GET', `/items/${id}`)).head, files });
+    await call('POST', `/items/${id}/checkpoint`, { note: 'Added the sample text' });
     location.href = '/' + id;
   });
 // Coming back with the browser's Back button should show fresh dates.

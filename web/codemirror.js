@@ -9,3 +9,4 @@ export { stex } from '@codemirror/legacy-modes/mode/stex';
 export { markdown } from '@codemirror/lang-markdown';
 export { tags } from '@lezer/highlight';
 export { diff } from '@codemirror/merge';
+export { xml } from '@codemirror/legacy-modes/mode/xml';

@@ -68,7 +68,7 @@ export const typeAt = async (page: Page, line: number, words: string) => {
   await page.keyboard.type(words);
 };
 export const said = (page: Page, words: string | RegExp) => page.locator('#saved').filter({ hasText: words }).waitFor();
-export const saved = async (page: Page) => (await page.click('#save'), await said(page, /^Saved /));
+export const saved = async (page: Page) => (await page.keyboard.press('Control+s'), await said(page, /^Saved /));
 export async function paper(words: string) {
   const project = await store.createProject('Project');
   const id = await store.createPaper(project, 'A paper', 'md');
@@ -77,4 +77,17 @@ export async function paper(words: string) {
   await page.locator('.cm-content').fill(words);
   await saved(page);
   return { id, project, page };
+}
+/** Records a checkpoint. */
+export async function checkpoint(page: Page, note: string) {
+  await page.fill('#note', note);
+  await Promise.all([page.waitForResponse('**/checkpoint'), page.click('#checkpoint')]);
+  await said(page, 'Checkpoint made');
+}
+/** Opens the list of checkpoints, and gives the names in it. */
+export async function checkpoints(page: Page): Promise<string[]> {
+  await page.click('#history');
+  await page.locator('.versions li').first().waitFor();
+  await page.locator('.detail .about').waitFor();
+  return page.locator('.versions strong').allInnerTexts();
 }

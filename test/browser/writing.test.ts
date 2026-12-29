@@ -34,10 +34,11 @@ test('from a name to a saved paper', async () => {
   await typeAt(page, 0, '');
   await page.keyboard.press('Control+End');
   await page.keyboard.type('\nCells divide.');
-  await page.fill('#note', 'First words');
-  await page.locator('.cm-content').click();
-  await page.keyboard.press('Control+s');
+  await said(page, /^Saving/);
   await said(page, /^Saved /);
+  await page.fill('#note', 'First words');
+  await page.press('#note', 'Enter');
+  await said(page, 'Checkpoint made');
   await page.locator('#page', { hasText: 'Cells divide.' }).waitFor();
   await page.click('#history');
   await page.locator('.versions button', { hasText: 'First words' }).waitFor();
@@ -62,7 +63,7 @@ test('notes, pictures and removed files', async () => {
   await go(other, project);
   assert.match(await text(other), /Bought more agar\./);
   await other.locator('#files button', { hasText: 'dish -1.png' }).click();
-  await other.waitForFunction(() => (document.querySelector('#asset img') as HTMLImageElement)?.naturalWidth === 1);
+  await other.waitForFunction(() => (document.querySelector('#page img') as HTMLImageElement)?.naturalWidth === 1);
   await go(page, project);
 });
 

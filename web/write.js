@@ -10,19 +10,20 @@ import {
   HighlightStyle,
   syntaxHighlighting,
   stex,
+  xml,
   markdown,
   tags,
   ChangeSet,
   diff,
 } from './codemirror.js';
-import { render, parseBib, describe, findFile, esc } from '../shared/render.js';
+import { render, parseBib, describe, fullEntry, findFile, esc } from '../shared/render.js';
 import { call, fetchFile, base64, when, Unreachable } from './api.ts';
 import { keep, recall } from './local.ts';
 import { showHistory, settle } from './dialogs.ts';
 
 const $ = (id) => document.getElementById(id),
   page = $('page');
-const TEXT = /\.(tex|md|bib|mmd|sty|cls|bst|txt|csv|json|yml)$/i,
+const TEXT = /\.(tex|md|bib|mmd|sty|cls|bst|txt|csv|json|yml|svg)$/i,
   DRAFT = /\.(tex|md)$/i,
   extOf = (n) => n.split('.').pop().toLowerCase();
 const TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', pdf: 'application/pdf' };
@@ -33,9 +34,10 @@ let files = new Map(),
   style = 'numbers';
 
 /* ---------- saving ----------
-   Every keystroke is kept in this browser at once. "Save" sends the changed files to the
-   server, which turns them into a version. `base` holds the files as they were in version
-   `head`, so comparing it with `files` tells what has changed. */
+   Every keystroke is kept in this browser at once, and the changed files go to the server a
+   moment later. `base` holds the files as they were in the server's version `head`, so
+   comparing it with `files` tells what has changed. A checkpoint is a separate step: it
+   records the saved files in the history, when the author asks for it. */
 const id = location.pathname.slice(1),
   project = id.startsWith('project-');
 const stamp = (f) => f.text ?? f.oid; // changes whenever the content does
@@ -47,7 +49,10 @@ let title = '',
   unconfirmed = null,
   saving = null,
   keeps = true,
-  trouble = '';
+  trouble = '',
+  undecided = false, // both sides changed a passage, and the author has not chosen yet
+  unrecorded = false, // something was saved since the last checkpoint
+  told = '';
 const firstDraft = () => {
   const all = [...files.keys()].filter((n) => DRAFT.test(n));
   return all.find((n) => n.startsWith('paper.')) ?? all[0] ?? '';
@@ -67,6 +72,7 @@ const state = () => ({
   head,
   base,
   savedAt,
+  unrecorded,
   unconfirmed,
   open,
   main,
@@ -113,62 +119,121 @@ async function remembered() {
 const later = () => {
   clearTimeout(timer);
   timer = setTimeout(store, 350);
+  soonSave();
   status();
 };
 addEventListener('pagehide', lastWords);
-document.addEventListener('visibilitychange', () => document.hidden && lastWords());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) lastWords();
+  if (document.hidden && pending() && !undecided) save();
+});
 addEventListener('beforeunload', (e) => {
-  if (!keeps && changedFiles().length) e.preventDefault();
+  if (!keeps && pending()) e.preventDefault();
 });
 
+const PAUSE = 1500, // after the last keystroke
+  LONGEST = 8000; // while typing goes on without a pause
+let due = 0,
+  since = 0,
+  wait = PAUSE;
+const pending = () => !!unconfirmed || changedFiles().length > 0;
+function soonSave() {
+  clearTimeout(due);
+  if (undecided || !('ready' in document.body.dataset) || !pending()) return void (since = 0);
+  since ||= Date.now();
+  due = setTimeout(save, Math.max(0, Math.min(wait, since + Math.max(wait, LONGEST) - Date.now())));
+}
+
 function status() {
-  const waiting = changedFiles().length > 0 || !!unconfirmed;
-  $('save').disabled = !waiting || !!saving;
-  $('save').textContent = saving ? 'Saving' : 'Save';
-  $('saved').textContent = saving
-    ? 'Saving'
-    : !waiting
-      ? `Saved ${savedAt ? when(savedAt) : ''}`
-      : trouble || (keeps ? 'Not saved yet, but kept in this browser' : 'Not saved, and this browser is not keeping a copy. Save now.');
-  $('saved').classList.toggle('bad', waiting && (!!trouble || !keeps));
+  const waiting = pending(),
+    kept = keeps ? 'Your changes are kept in this browser.' : 'This browser is not keeping a copy, so leave this page open.';
+  $('checkpoint').disabled = !waiting && !unrecorded;
+  $('choose').hidden = !undecided;
+  $('saved').textContent = waiting && trouble ? `${trouble} ${kept}` : told || (waiting ? 'Saving' : `Saved ${savedAt ? when(savedAt) : ''}`);
+  $('saved').classList.toggle('bad', waiting && !!trouble);
+}
+/** Shows a message in place of the save state for a few seconds. */
+function tell(text) {
+  told = text;
+  status();
+  setTimeout(() => told === text && ((told = ''), status()), 4000);
 }
 
 class Undecided extends Error {}
-/** Gives true once everything written so far is saved. */
-function save() {
-  if (saving) return saving;
-  trouble = '';
+/** Gives true once everything written so far is saved. Only asks the author to choose if `asking`. */
+async function save(asking) {
+  if (saving) {
+    await saving;
+    if (asking !== true) return !pending();
+  }
+  if (!pending()) return true;
+  return serially(async () => {
+    if (unconfirmed) await send(unconfirmed, asking === true);
+    const changed = changedFiles();
+    if (changed.length) await send({ base: head, files: changed, sent: stamps(files.values()) }, asking === true);
+  });
+}
+/** Runs one exchange with the server at a time. */
+async function serially(job) {
+  while (saving) await saving;
+  clearTimeout(due);
   saving = (async () => {
     try {
-      if (unconfirmed) await send(unconfirmed);
-      const changed = changedFiles();
-      if (changed.length) await send({ base: head, note: $('note').value.trim(), files: changed, sent: stamps(files.values()) });
-      $('note').value = '';
+      await job();
+      trouble = '';
+      undecided = false;
+      wait = PAUSE;
       return true;
     } catch (e) {
-      if (!(e instanceof Unreachable || e instanceof Undecided)) console.error(e);
-      trouble = e instanceof Unreachable ? 'The server cannot be reached. Your changes are kept in this browser.' : 'Not saved: ' + e.message;
+      const away = e instanceof Unreachable;
+      if (!(away || e instanceof Undecided)) console.error(e);
+      undecided = e instanceof Undecided;
+      trouble = away ? 'The server cannot be reached.' : undecided ? e.message : 'Not saved: ' + e.message;
+      wait = Math.min(60000, Math.max(wait, 2500) * 2); // tries again, less and less often
       return false;
+    } finally {
+      saving = null;
+      since = 0;
+      later();
     }
-  })().finally(() => {
-    saving = null;
-    later();
-  });
+  })();
   status();
   return saving;
 }
-async function send(request) {
+/** Another browser may have saved something while this page was out of sight. */
+let looked = Date.now();
+async function lookAgain() {
+  if (document.hidden || undecided || !('ready' in document.body.dataset) || Date.now() - looked < 3000) return;
+  looked = Date.now();
+  if (pending()) save();
+  else
+    await serially(async () => {
+      const sent = stamps(files.values()),
+        now = await call('GET', `/items/${id}`);
+      if (now.head !== head) await adopt(sent, now);
+      savedAt = now.saved;
+      unrecorded = now.unrecorded;
+    });
+}
+document.addEventListener('visibilitychange', lookAgain);
+addEventListener('focus', lookAgain);
+addEventListener('online', () => {
+  wait = PAUSE;
+  later();
+});
+
+async function send(request, asking) {
   // Until the server answers, nobody knows whether this arrived. Sending the same request again is harmless.
   unconfirmed = request;
   await store();
   let reply;
   try {
     const files = await Promise.all(request.files.map(async (f) => (f.blob ? { name: f.name, data: await base64(f.blob) } : f))),
-      body = { base: request.base, note: request.note, files };
+      body = { base: request.base, files };
     reply = await call('POST', `/items/${id}/save`, body);
     while (reply.clashes) {
-      const answers = await settle(reply.clashes);
-      if (!answers) throw new Undecided('a newer version changed the same passage. Save again to choose.');
+      const answers = asking && (await settle(reply.clashes));
+      if (!answers) throw new Undecided('The same passage was changed in another browser.');
       reply = await call('POST', `/items/${id}/save`, {
         ...body,
         settled: { against: reply.head, files: answers.map((a) => (a.mine ? files.find((f) => f.name === a.name) : a)) },
@@ -184,13 +249,14 @@ async function send(request) {
     head = reply.head;
   }
   unconfirmed = null;
+  unrecorded = true;
   savedAt = new Date().toISOString();
 }
 
 /** Brings in the server's current files, on top of anything typed since `sent`. */
-async function adopt(sent) {
-  const now = await call('GET', `/items/${id}`),
-    blobs = new Map();
+async function adopt(sent, now) {
+  now ??= await call('GET', `/items/${id}`);
+  const blobs = new Map();
   for (const f of now.files) if (f.text === undefined && files.get(f.name)?.oid !== f.oid) blobs.set(f.name, await fetchFile(id, f.name, now.head));
   for (const f of now.files) {
     const mine = files.get(f.name),
@@ -238,31 +304,47 @@ function rebase(f, was, now) {
 
 /* ---------- figures ---------- */
 async function picture(f) {
-  if (f.url || f.text !== undefined) return;
+  if (f.url || f.text !== undefined) return; // an SVG is text, and is handled by vector()
   try {
-    if (extOf(f.name) === 'pdf') f.url = await pdfPicture(f.blob);
+    if (extOf(f.name) === 'pdf') f.url = await pdfPicture(f);
     else if (TYPES[extOf(f.name)]) f.url = URL.createObjectURL(new Blob([f.blob], { type: TYPES[extOf(f.name)] }));
   } catch {
     f.failed = true;
   }
   draw();
-  if (open === f.name) showFile();
+  if (open === f.name) facts(f);
 }
 let pdf;
-async function pdfPicture(blob) {
+async function pdfPicture(f) {
   pdf ??= import('/pdf.js').then((p) => {
     p.GlobalWorkerOptions.workerSrc = '/pdf.worker.js';
     return p;
   });
   const lib = await pdf,
-    doc = await lib.getDocument({ data: await blob.arrayBuffer(), isEvalSupported: false }).promise,
+    doc = await lib.getDocument({ data: await f.blob.arrayBuffer(), isEvalSupported: false }).promise,
     p = await doc.getPage(1);
+  f.pages = doc.numPages;
   const v = p.getViewport({ scale: Math.min(3, 1400 / p.getViewport({ scale: 1 }).width) }),
     c = document.createElement('canvas');
   c.width = v.width;
   c.height = v.height;
   await p.render({ canvas: c, canvasContext: c.getContext('2d'), viewport: v }).promise;
   return URL.createObjectURL(await new Promise((r) => c.toBlob(r, 'image/png')));
+}
+/** Keeps the picture of an SVG up to date with its text. A slip while typing leaves the last good one. */
+function vector(f) {
+  if (f.text === undefined || extOf(f.name) !== 'svg' || f.from === f.text) return;
+  f.from = f.text;
+  const doc = new DOMParser().parseFromString(f.text, 'image/svg+xml'),
+    slip = doc.querySelector('parsererror');
+  if (slip) f.slip = /error on line \d+[^\n]*/.exec(slip.textContent)?.[0] ?? 'it cannot be read';
+  else if (doc.documentElement.namespaceURI !== 'http://www.w3.org/2000/svg') f.slip = 'it should start with <svg xmlns="http://www.w3.org/2000/svg">';
+  else {
+    f.slip = '';
+    if (f.url) URL.revokeObjectURL(f.url);
+    f.url = URL.createObjectURL(new Blob([f.text], { type: TYPES.svg }));
+  }
+  f.failed = !f.url;
 }
 let mermaid,
   mid = 0;
@@ -281,7 +363,8 @@ const loadMermaid = () =>
     };
     document.head.append(s);
   }));
-let queue = Promise.resolve();
+let queue = Promise.resolve(),
+  lastGood = {}; // stays in view while the text of a diagram is being changed
 function diagrams() {
   for (const el of page.querySelectorAll('.diagram:not([data-done])')) {
     const src = el.dataset.mmd;
@@ -289,17 +372,20 @@ function diagrams() {
     const show = (r) => {
       if (r.svg) el.innerHTML = r.svg;
       else {
-        el.innerHTML = '<span class="bad"></span>';
+        el.innerHTML = '<p class="bad"></p>' + (el.dataset.file && lastGood.file === el.dataset.file ? lastGood.svg : '');
         el.firstChild.textContent = r.error;
       }
+      if (r.svg && el.dataset.file) lastGood = { file: el.dataset.file, svg: r.svg };
     };
     if (drawn.has(src)) {
       show(drawn.get(src));
       continue;
     }
-    el.textContent = 'Drawing the diagram';
+    if (el.dataset.file && lastGood.file === el.dataset.file) el.innerHTML = lastGood.svg;
+    else el.textContent = 'Drawing the diagram';
     queue = queue.then(async () => {
       if (!drawn.has(src)) {
+        if (!el.isConnected) return; // typed over already
         let r;
         const id = 'mmd' + ++mid;
         try {
@@ -325,10 +411,74 @@ function diagrams() {
 
 /* ---------- preview ---------- */
 let shown = [],
+  seen = '', // the file the right pane shows
   bibKey,
   bib = {};
+
+/** A LaTeX file that is part of a paper is shown in that paper. Everything else is shown by itself. */
+function whole(name) {
+  const isPaper = (f) => /\\begin\{document\}/.test(f.text);
+  if (extOf(name) !== 'tex' || isPaper(files.get(name))) return name;
+  const uses = (f, found = new Set()) => {
+    for (const [, part] of f.text.matchAll(/^[^%\n]*?\\(?:input|include)\s*\{([^}]*)\}/gm)) {
+      const g = findFile(files, part, ['.tex']);
+      if (g?.text !== undefined && !found.has(g.name)) uses(g, found.add(g.name));
+    }
+    return found;
+  };
+  return [...files.values()].find((f) => extOf(f.name) === 'tex' && isPaper(f) && uses(f).has(name))?.name ?? name;
+}
+
+/** The rendered form of any file: a list of blocks, each knowing which part of the text it came from. */
+function rendered(f) {
+  const one = (html) => ({ blocks: [{ start: -1, html }] }),
+    kind = extOf(f.name);
+  if (DRAFT.test(f.name)) return render(f.text, kind, files, bib, { style });
+  if (kind === 'mmd') return one(f.text.trim() ? `<div class="diagram" data-file="${esc(f.name)}" data-mmd="${esc(f.text)}"></div>` : '');
+  if (kind === 'bib')
+    return {
+      blocks: Object.values(parseBib(f.text)).map((e) => ({
+        start: e.start,
+        end: e.end,
+        html: `<div class="entry">${fullEntry(e)}<br><code>${esc(e.key)}</code></div>`,
+      })),
+    };
+  if (kind === 'csv') return one(f.text.trim() && table(f.text));
+  if (TYPES[kind]) {
+    const image = f.url ? `<img class="whole" src="${f.url}" alt="${esc(f.name)}">` : '';
+    if (f.slip) return one(`<p class="bad">This SVG has a mistake: ${esc(f.slip)}</p>${image}`);
+    return one(image || `<p class="empty">${f.failed ? 'This file could not be opened.' : 'Loading'}</p>`);
+  }
+  return one(`<p class="empty">A .${esc(kind)} file has no rendered form.</p>`);
+}
+const ROWS = 500;
+function table(text) {
+  const rows = [[]];
+  // One cell at a time: quoted or plain, then what ends it.
+  const cell = /(?:"((?:[^"]|"")*)"?|([^,\n]*))[^,\n]*(,|\n|$)/y;
+  for (const body = text.trimEnd(); rows.length <= ROWS;) {
+    const [, quoted, bare, ending] = cell.exec(body);
+    rows.at(-1).push(quoted?.replaceAll('""', '"') ?? bare);
+    if (!ending) break;
+    if (ending === '\n') rows.push([]);
+  }
+  const cut = rows.length > ROWS;
+  const row = (cells, tag) => `<tr>${cells.map((c) => `<${tag}>${esc(c)}</${tag}>`).join('')}</tr>`;
+  const [first, ...others] = rows.slice(0, ROWS);
+  const html = row(first, 'th') + others.map((r) => row(r, 'td')).join('');
+  return `<div class="scroll"><table>${html}</table></div>${cut ? `<p class="empty">Only the first ${ROWS} rows are shown.</p>` : ''}`;
+}
+
 function draw() {
-  const f = files.get(main);
+  for (const f of files.values()) vector(f);
+  if (DRAFT.test(open)) main = whole(open);
+  const f = files.get(open ? (DRAFT.test(open) ? main : open) : main);
+  if (seen !== (f?.name ?? '')) {
+    seen = f?.name ?? '';
+    shown = [];
+    $('scroll').scrollTop = 0;
+  }
+  $('style').hidden = !DRAFT.test(seen);
   if (!f) {
     page.innerHTML = `<p class="empty">${project ? 'Notes appear here as you write them. Choose New file to start one.' : 'Add or create a .tex or .md file to see it here.'}</p>`;
     shown = [];
@@ -349,7 +499,7 @@ function draw() {
   let r;
   const t = performance.now();
   try {
-    r = render(f.text, extOf(main) === 'md' ? 'md' : 'tex', files, bib, { style });
+    r = { labels: {}, problems: [], missing: [], lost: [], ...rendered(f) };
   } catch (e) {
     console.error(e);
     $('state').textContent = 'The preview could not read this version. It still shows the last one.';
@@ -357,6 +507,7 @@ function draw() {
   }
   const ms = performance.now() - t;
   if (!shown.length) page.textContent = '';
+  r.blocks = r.blocks.filter((x) => x.html);
   const next = r.blocks.map((x) => x.html);
   let a = 0;
   while (a < shown.length && a < next.length && shown[a] === next[a]) a++;
@@ -373,8 +524,10 @@ function draw() {
   last = r;
   if (!next.length) page.innerHTML = '<p class="empty">Nothing to show yet. Start writing.</p>';
   diagrams();
-  const words = page.innerText.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length;
-  $('state').textContent = `${main}: ${words.toLocaleString()} words, updated in ${ms < 1 ? 'under 1' : Math.round(ms)} ms`;
+  if (DRAFT.test(seen)) {
+    const words = page.innerText.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length;
+    $('state').textContent = `${seen}: ${words.toLocaleString()} words, updated in ${ms < 1 ? 'under 1' : Math.round(ms)} ms`;
+  } else $('state').textContent = seen;
   const n = r.problems.length + r.missing.length + r.lost.length;
   $('issues').hidden = !n;
   if (n) $('issues').textContent = `${n} ${n === 1 ? 'thing' : 'things'} to look at`;
@@ -426,7 +579,7 @@ const flash = (el) => {
 // The block being edited is marked, and kept in sight.
 function mark(scroll) {
   page.querySelector('.now')?.classList.remove('now');
-  if (open !== main || !last) return;
+  if (open !== seen || !last) return;
   const pos = view.state.selection.main.head;
   let i = -1;
   last.blocks.forEach((b, k) => {
@@ -458,7 +611,7 @@ page.addEventListener('click', (e) => {
   const d = [...page.children].find((x) => x.contains(e.target)),
     b = last?.blocks[[...page.children].indexOf(d)];
   if (b && b.start >= 0 && innerWidth > 860) {
-    if (open !== main) openFile(main);
+    if (open !== seen) openFile(seen);
     view.dispatch({
       selection: { anchor: Math.min(b.start, view.state.doc.length) },
       effects: EditorView.scrollIntoView(Math.min(b.start, view.state.doc.length), { y: 'center' }),
@@ -489,7 +642,8 @@ const colours = syntaxHighlighting(
     { tag: [tags.link, tags.url], color: 'var(--link)' },
   ]),
 );
-const lang = (n) => (/\.(tex|sty|cls|bib)$/i.test(n) ? StreamLanguage.define(stex) : extOf(n) === 'md' ? markdown() : []);
+const lang = (n) =>
+  extOf(n) === 'svg' ? StreamLanguage.define(xml) : /\.(tex|sty|cls|bib)$/i.test(n) ? StreamLanguage.define(stex) : extOf(n) === 'md' ? markdown() : [];
 function complete(c) {
   const m = c.matchBefore(/(\\(?:cite[a-z]*|parencite|textcite|(?:eq|c|C|auto)?ref)\s*(?:\[[^\]]*\])*\{[^}]*|@[\w-]*|\]\(#[^)]*)$/);
   if (!m) return null;
@@ -523,7 +677,7 @@ const makeState = (f) =>
       colours,
       autocompletion({ override: [complete] }),
       changed,
-      EditorView.contentAttributes.of({ 'aria-label': f.name, spellcheck: 'true' }),
+      EditorView.contentAttributes.of({ 'aria-label': f.name, spellcheck: String(DRAFT.test(f.name)) }),
       EditorView.domEventHandlers({
         paste: (e) => {
           const img = [...e.clipboardData.files].filter((x) => x.type.startsWith('image/'));
@@ -547,8 +701,6 @@ function openFile(name) {
   }
   if (open && files.get(open)?.text !== undefined && open !== name) states.set(open, view.state);
   open = name;
-  if (DRAFT.test(name) && !(extOf(name) === 'tex' && extOf(main) === 'tex' && name !== main && !/\\begin\{document\}/.test(f.text) && files.has(main)))
-    main = name;
   showFile();
   draw();
   later();
@@ -565,13 +717,17 @@ function showFile() {
     loading = true;
     view.setState(states.get(open)?.doc.toString() === f.text ? states.get(open) : makeState(f));
     loading = false;
-  } else if (f) {
-    $('asset').innerHTML = `${f.url ? `<img src="${f.url}" alt="">` : ''}<div><b></b></div><button>Remove this file</button>`;
-    $('asset').querySelector('b').textContent = f.name;
-    $('asset').querySelector('button').onclick = () => remove(f.name);
-  }
+  } else if (f) facts(f);
+  $('remove').hidden = !f;
   list();
 }
+/** Stands in for the raw text of a file that has none. */
+function facts(f) {
+  const size = f.blob.size < 1e6 ? Math.ceil(f.blob.size / 1000).toLocaleString() + ' KB' : (f.blob.size / 1e6).toFixed(1) + ' MB';
+  $('asset').innerHTML =
+    `<b>${esc(f.name)}</b><p>${size}${f.pages > 1 ? `, ${f.pages} pages. The first is shown` : ''}</p><p>This file is not text, so it cannot be edited here.</p>`;
+}
+$('remove').onclick = () => remove(open);
 function list() {
   $('files').innerHTML = [...files.values()]
     .map((f) => `<button data-f="${esc(f.name)}" aria-current="${f.name === open}" class="${f.text === undefined ? 'asset' : ''}">${esc(f.name)}</button>`)
@@ -586,7 +742,8 @@ $('files').onclick = (e) => {
   }
 };
 async function remove(name) {
-  if (!(await ask('Remove ' + name + '?', 'Earlier versions still have it.', 'Remove'))) return;
+  if (!(await ask('Remove ' + name + '?', base.has(name) ? 'Earlier versions still have it.' : 'It was never saved, so this cannot be undone.', 'Remove')))
+    return;
   const f = files.get(name);
   if (f?.url) URL.revokeObjectURL(f.url);
   files.delete(name);
@@ -706,9 +863,9 @@ const tidyName = (n) =>
     .normalize('NFC')
     .replace(/[^\p{L}\p{N}_ .()+,=-]/gu, '-')
     .replace(/^[^\p{L}\p{N}_]+|[. ]+$/gu, '') || 'file';
-async function addFiles(list, place) {
+async function addFiles(given, place) {
   const added = [];
-  for (const x of list) {
+  for (const x of given) {
     let name = tidyName(x.name || 'picture.png');
     if (place) {
       const e = extOf(name);
@@ -725,18 +882,17 @@ async function addFiles(list, place) {
   if (!added.length) return;
   for (const n of added) picture(files.get(n));
   if (place) {
-    list_();
+    list();
     insert('figure', added[0]);
   } else {
     const d = added.find((n) => extOf(n) === 'tex' && /\\begin\{document\}/.test(files.get(n).text)) ?? added.find((n) => DRAFT.test(n));
     if (d) openFile(d);
-    else if (added.includes(open)) showFile();
+    else if (added.includes(open) || !open) openFile(added[0]);
   }
-  list_();
+  list();
   draw();
   later();
 }
-const list_ = list;
 $('add').onclick = () => $('pick').click();
 $('pick').onchange = (e) => {
   addFiles([...e.target.files]);
@@ -826,22 +982,40 @@ function ask(title, text, yes) {
 }
 
 /* ---------- versions ---------- */
-$('save').onclick = save;
+$('choose').onclick = () => save(true);
+async function checkpoint() {
+  if ($('checkpoint').disabled) return;
+  if (!(await save(true))) return;
+  await serially(async () => {
+    try {
+      const { made } = await call('POST', `/items/${id}/checkpoint`, { note: $('note').value });
+      $('note').value = '';
+      unrecorded = false;
+      tell(made ? 'Checkpoint made' : 'Nothing has changed since the last checkpoint');
+    } catch (e) {
+      say(e.message);
+    }
+  });
+}
+$('checkpoint').onclick = checkpoint;
+$('note').onkeydown = (e) => e.key === 'Enter' && checkpoint();
 addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
-    e.preventDefault();
-    if (!document.querySelector('dialog[open]')) save();
+    e.preventDefault(); // saving is automatic, but the habit does no harm
+    if (!document.querySelector('dialog[open]')) save(true);
   }
 });
 const say = (text) => ask('That did not work', text, 'OK');
 $('history').onclick = async () => {
+  if (!(await save(true))) return say(trouble);
   try {
-    await showHistory(id, async (version) => {
-      if ((changedFiles().length || unconfirmed) && !(await save())) throw Error(trouble);
+    await showHistory(id, unrecorded, async (version) => {
+      if (!(await save(true))) throw Error(trouble);
       const sent = stamps(files.values());
       await call('POST', `/items/${id}/restore`, { base: head, version: version.id });
       await adopt(sent);
       savedAt = new Date().toISOString();
+      unrecorded = false;
       later();
     });
   } catch (e) {
@@ -849,7 +1023,7 @@ $('history').onclick = async () => {
   }
 };
 $('download').onclick = async () => {
-  if ((changedFiles().length || unconfirmed) && !(await save())) return say(trouble);
+  if (!(await save(true))) return say(trouble);
   location.href = `/api/items/${id}/download`;
 };
 
@@ -886,7 +1060,7 @@ async function start() {
     fresh = await call('GET', `/items/${id}`);
   } catch (e) {
     if (!kept || !(e instanceof Unreachable)) return stop(e.message);
-    trouble = 'The server cannot be reached. Your changes are kept in this browser.';
+    trouble = 'The server cannot be reached.';
   }
   const keptBase = kept?.base,
     unsaved = kept && (kept.unconfirmed || kept.files.length !== keptBase.size || kept.files.some((f) => keptBase.get(f.name) !== stamp(f)));
@@ -896,6 +1070,7 @@ async function start() {
     base = stamps(fresh.files);
     savedAt = fresh.saved;
   }
+  unrecorded = fresh?.unrecorded ?? kept.unrecorded ?? false;
   const list =
     unsaved || !fresh
       ? kept.files
@@ -904,6 +1079,13 @@ async function start() {
             f.text !== undefined ? f : { ...f, blob: kept?.files.find((k) => k.oid === f.oid)?.blob ?? (await fetchFile(id, f.name, head)) },
           ),
         );
+  // An SVG kept by an earlier build was not treated as text.
+  for (const f of list) {
+    if (f.text !== undefined || !TEXT.test(f.name)) continue;
+    f.text = await f.blob.text();
+    for (const known of [base, unconfirmed?.sent]) if (known?.get(f.name) === f.oid) known.set(f.name, f.text);
+    f.blob = f.oid = undefined;
+  }
   files = new Map(list.map((f) => [f.name, { name: f.name, text: f.text, blob: f.blob, oid: f.oid }]));
   document.title = title;
   $('title').textContent = title + (project ? ': notes and files' : '');
@@ -914,6 +1096,7 @@ async function start() {
   openFile(files.has(kept?.open) ? kept.open : main || files.keys().next().value);
   for (const f of files.values()) picture(f);
   document.body.dataset.ready = '';
+  later();
 }
 start().catch((e) => {
   console.error(e);
