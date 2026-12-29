@@ -2,14 +2,14 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Your projects</title>
+    <title>Your desk</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/home.css" />
   </head>
   <body>
     <header>
-      <h1>Your projects</h1>
+      <a id="site" href="/">A Meeting of the Minds</a>
       <button id="me" hidden></button>
     </header>
     <main>
@@ -18,17 +18,7 @@
         <label for="name">What name should appear on your work?</label>
         <div><input id="name" required maxlength="100" autocomplete="name" /><button class="go">Continue</button></div>
       </form>
-      <div id="content" hidden>
-        <form id="new">
-          <label for="title">Start a project</label>
-          <div><input id="title" required maxlength="300" placeholder="What are you working on?" /><button class="go">Create</button></div>
-        </form>
-        <p id="empty" hidden>
-          A project keeps your notes, files and papers on one subject together. To look around first,
-          <button id="sample" class="link">open a sample project</button>.
-        </p>
-        <div id="projects"></div>
-      </div>
+      <div id="content"></div>
     </main>
     <script type="module" src="/home.js"></script>
   </body>

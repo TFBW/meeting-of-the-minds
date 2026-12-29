@@ -49,7 +49,7 @@ branch named `line-` and the start of its last version. `git clone` brings them 
 
 | Folder    | What it does                                                                                              |
 | --------- | --------------------------------------------------------------------------------------------------------- |
-| `web/`    | Runs in the browser: the list of projects, the editor, the preview and the copy of unsaved work           |
+| `web/`    | Runs in the browser: the desk, the editor, the preview and the copy of unsaved work                       |
 | `server/` | Runs on Node, with no other packages: keeps the repositories, combines changes, answers the browser       |
 | `shared/` | Turns LaTeX and Markdown into a page. The browser uses it now, and published pages will use the same code |
 

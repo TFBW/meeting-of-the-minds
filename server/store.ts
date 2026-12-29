@@ -22,7 +22,9 @@ export class Problem extends Error {
 export type Kind = 'project' | 'paper';
 type Meta = { format: 1; id: string; title: string; created: string; project?: string; papers?: string[] };
 export type Card = { id: string; kind: Kind; title: string; saved: string; files: number };
-export type ProjectCard = Card & { papers: Card[] };
+/** `changed` says whether anything differs from the last checkpoint, whose note is `checkpoint`. */
+export type PaperCard = Card & { changed: boolean; checkpoint: string };
+export type ProjectCard = Card & { papers: PaperCard[] };
 
 const ID = /^(project|paper)-[a-z2-7]{16}$/;
 const newId = (kind: string) => `${kind}-${Array.from(randomBytes(16), (b) => 'abcdefghijklmnopqrstuvwxyz234567'[b & 31]).join('')}`;
@@ -109,11 +111,17 @@ export class Store {
     return { id, kind: kindOf(id), title: meta.title, saved, files: files.length - 1 };
   }
 
+  async #paperCard(id: string): Promise<PaperCard> {
+    const repo = await this.repo(id);
+    const [card, names, checkpoint] = await Promise.all([this.#card(id), this.unrecorded(id), git.note(repo)]);
+    return { ...card, changed: names.length > 0, checkpoint };
+  }
+
   async projects(): Promise<ProjectCard[]> {
     const ids = (await readdir(join(this.#dir, 'projects'))).map((n) => n.replace(/\.git$/, '')).filter((n) => ID.test(n));
     const found = await Promise.all(
       ids.map(async (id) => {
-        const papers = await Promise.all(((await this.meta(id)).papers ?? []).map((p) => this.#card(p).catch(ignoreMissing)));
+        const papers = await Promise.all(((await this.meta(id)).papers ?? []).map((p) => this.#paperCard(p).catch(ignoreMissing)));
         return { ...(await this.#card(id)), papers: papers.filter((p) => p !== null) };
       }),
     );

@@ -1,5 +1,5 @@
-// The first page: your projects and the papers in them.
-import { base64, call, el, when, type Card } from './api.ts';
+// The desk: panes that each sum up one part of your work. It also shows one project, at /#project-...
+import { base64, call, el, when, type Card, type PaperCard, type ProjectCard } from './api.ts';
 import { SAMPLES } from './samples.js';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -33,6 +33,10 @@ const textField = (label: string, value = '') => [
   el('input', { type: 'text', id: 'field', name: 'title', required: true, maxLength: 300, value }),
 ];
 
+async function newProject() {
+  const answer = await askFor('New project', 'Create', textField('What are you working on?'));
+  if (answer) location.hash = (await call('POST', '/projects', Object.fromEntries(answer))).id;
+}
 async function newPaper(project: string) {
   const choice = (value: string, label: string, checked: boolean) =>
     el('label', {}, el('input', { type: 'radio', name: 'format', value, defaultChecked: checked }), label);
@@ -56,7 +60,8 @@ async function remove(card: Card, what: string) {
   )
     return;
   await call('POST', `/items/${card.id}/remove`);
-  await show();
+  if (location.hash === '#' + card.id) location.hash = '';
+  else await show();
 }
 function menu(card: Card, what: string) {
   const button = (label: string, run: () => Promise<unknown>) => {
@@ -72,35 +77,115 @@ function menu(card: Card, what: string) {
   );
 }
 
-function drawProject(project: Card) {
-  const papers = project.papers.map((p) =>
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+const action = (label: string, run: () => Promise<unknown>, className = '') =>
+  el('button', { textContent: label, className, onclick: () => void attempt(run) });
+const pane = (id: string, title: string, ...inside: (Node | string)[]) => el('section', { id, className: 'pane' }, el('h2', { textContent: title }), ...inside);
+const row = (link: string, title: string, about: string, ...more: Node[]) =>
+  el('li', {}, el('div', {}, el('a', { href: link, textContent: title }), el('span', { className: 'about', textContent: about })), ...more);
+
+type Recent = PaperCard & { project: ProjectCard };
+function drawWriting(papers: Recent[]) {
+  const [last, ...others] = papers;
+  if (!last) return pane('writing', 'Carry on writing', el('p', { textContent: 'The papers you work on will appear here. To start one, open a project.' }));
+  const changes = last.changed
+    ? `Changed since the last checkpoint, “${last.checkpoint}”.`
+    : `Nothing has changed since the last checkpoint, “${last.checkpoint}”.`;
+  return pane(
+    'writing',
+    'Carry on writing',
     el(
-      'li',
+      'div',
+      { className: 'last' },
+      el(
+        'div',
+        {},
+        el('a', { href: '/' + last.id, textContent: last.title }),
+        el('p', { textContent: `${last.project.title}, saved ${when(last.saved)}` }),
+        el('p', { className: 'about', textContent: changes }),
+      ),
+      el('a', { href: '/' + last.id, className: 'go', textContent: 'Continue' }),
+    ),
+    el(
+      'ul',
       {},
-      el('a', { href: '/' + p.id, textContent: p.title }),
-      el('span', { className: 'when', textContent: `Saved ${when(p.saved)}` }),
-      menu(p, 'This paper leaves the project.'),
+      ...others
+        .slice(0, 4)
+        .map((p) =>
+          row(
+            '/' + p.id,
+            p.title,
+            `${p.project.title}, saved ${when(p.saved)}`,
+            el('span', { className: 'about', textContent: p.changed ? 'Changed' : 'No changes' }),
+          ),
+        ),
     ),
   );
-  const files = project.files === 0 ? 'Notes and files (none yet)' : `Notes and files (${project.files})`;
-  return el(
-    'section',
-    { className: 'project' },
-    el('header', {}, el('h2', { textContent: project.title }), menu(project, 'The project goes, with all its papers.')),
-    el('ul', {}, ...papers, el('li', {}, el('a', { href: '/' + project.id, textContent: files }))),
-    el('div', { className: 'add' }, el('button', { textContent: 'New paper', onclick: () => void attempt(() => newPaper(project.id)) })),
+}
+function drawProjects(projects: ProjectCard[]) {
+  const about = (p: ProjectCard) => [count(p.papers.length, 'paper'), ...(p.files ? [count(p.files, 'file')] : [])].join(', ');
+  return pane(
+    'projects',
+    'Projects',
+    el('ul', {}, ...projects.map((p) => row('#' + p.id, p.title, about(p)))),
+    el('div', {}, action('New project', newProject)),
   );
 }
+function drawWelcome() {
+  const sample = el('button', { id: 'sample', className: 'link', textContent: 'open a sample project', onclick: () => void attempt(openSample) });
+  return pane(
+    'projects',
+    'Start your first project',
+    el('p', {}, 'A project keeps your notes, files and papers on one subject together. To look around first, ', sample, '.'),
+    el('div', {}, action('New project', newProject, 'go')),
+  );
+}
+function drawProject(project: ProjectCard) {
+  const papers = project.papers.map((p) => row('/' + p.id, p.title, `Saved ${when(p.saved)}`, menu(p, 'This paper leaves the project.')));
+  return [
+    el('a', { href: '/#', className: 'back', textContent: 'Desk' }),
+    el('div', { className: 'heading' }, el('h1', { textContent: project.title }), menu(project, 'The project goes, with all its papers.')),
+    el(
+      'div',
+      { className: 'panes' },
+      pane(
+        'papers',
+        'Papers',
+        papers.length ? el('ul', {}, ...papers) : el('p', { textContent: 'There are no papers here yet.' }),
+        el(
+          'div',
+          {},
+          action('New paper', () => newPaper(project.id), 'go'),
+        ),
+      ),
+      pane(
+        'notes',
+        'Notes and files',
+        el('p', { textContent: project.files ? count(project.files, 'file') : 'There are none yet.' }),
+        el('div', {}, el('a', { href: '/' + project.id, className: 'button', textContent: 'Open notes and files' })),
+      ),
+    ),
+  ];
+}
 
+let turn = 0;
 async function show() {
-  const [me, projects] = await Promise.all([call('GET', '/me'), call<Card[]>('GET', '/projects')]);
+  const mine = ++turn;
+  const [me, projects] = await Promise.all([call('GET', '/me'), call<ProjectCard[]>('GET', '/projects')]);
+  if (mine !== turn) return; // another page was asked for in the meantime
   $('who').hidden = !!me.name;
   $('content').hidden = !me.name;
   $('me').hidden = !me.name;
   $('me').textContent = `Writing as ${me.name}`;
   $<HTMLInputElement>('name').value = me.name;
-  $('empty').hidden = projects.length > 0;
-  $('projects').replaceChildren(...projects.map(drawProject));
+  const wanted = location.hash.slice(1);
+  const project = projects.find((p) => p.id === wanted);
+  document.title = project?.title ?? 'Your desk';
+  if (project) return $('content').replaceChildren(...drawProject(project));
+  const papers = projects.flatMap((project) => project.papers.map((p) => ({ ...p, project }))).sort((a, b) => Date.parse(b.saved) - Date.parse(a.saved));
+  const panes = projects.length ? [drawWriting(papers), drawProjects(projects)] : [drawWelcome()];
+  $('content').replaceChildren(el('div', { className: 'heading' }, el('h1', { textContent: 'Your desk' })), el('div', { className: 'panes' }, ...panes));
+  if (wanted) throw new Error('That project is not here. It may have been removed.');
 }
 
 $('me').onclick = () => {
@@ -114,28 +199,22 @@ $('who').onsubmit = (e) => {
     await show();
   });
 };
-$('new').onsubmit = (e) => {
-  e.preventDefault();
-  void attempt(async () => {
-    const field = $<HTMLInputElement>('title');
-    await call('POST', '/projects', { title: field.value });
-    field.value = '';
-    await show();
-  });
-};
-$('sample').onclick = () =>
-  void attempt(async () => {
-    const project = await call('POST', '/projects', { title: 'Sample project' });
-    const { id } = await call('POST', `/projects/${project.id}/papers`, { title: 'Sample paper', format: 'tex' });
-    const files = await Promise.all(
-      (SAMPLES as { name: string; text?: string; from?: string }[]).map(async ({ name, text, from }) =>
-        from ? { name, data: await base64(await (await fetch('/' + from)).blob()) } : { name, text },
-      ),
-    );
-    await call('POST', `/items/${id}/save`, { base: (await call('GET', `/items/${id}`)).head, files });
-    await call('POST', `/items/${id}/checkpoint`, { note: 'Added the sample text' });
-    location.href = '/' + id;
-  });
+async function openSample() {
+  const project = await call('POST', '/projects', { title: 'Sample project' });
+  const { id } = await call('POST', `/projects/${project.id}/papers`, { title: 'Sample paper', format: 'tex' });
+  const files = await Promise.all(
+    (SAMPLES as { name: string; text?: string; from?: string }[]).map(async ({ name, text, from }) =>
+      from ? { name, data: await base64(await (await fetch('/' + from)).blob()) } : { name, text },
+    ),
+  );
+  await call('POST', `/items/${id}/save`, { base: (await call('GET', `/items/${id}`)).head, files });
+  await call('POST', `/items/${id}/checkpoint`, { note: 'Added the sample text' });
+  location.href = '/' + id;
+}
 // Coming back with the browser's Back button should show fresh dates.
+addEventListener('hashchange', () => {
+  scrollTo(0, 0);
+  void attempt(show);
+});
 addEventListener('pageshow', (e) => e.persisted && void attempt(show));
 void attempt(show);

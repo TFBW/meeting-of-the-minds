@@ -15,7 +15,9 @@ export type Item = {
 };
 export type Version = { id: string; parents: string[]; when: string; author: string; note: string; files: string[] };
 export type FileChange = { name: string; status: 'added' | 'removed' | 'changed'; pieces?: { kind: 'same' | 'added' | 'removed'; text: string }[] };
-export type Card = { id: string; title: string; saved: string; files: number; papers: Card[] };
+export type Card = { id: string; title: string; saved: string; files: number };
+export type PaperCard = Card & { changed: boolean; checkpoint: string };
+export type ProjectCard = Card & { papers: PaperCard[] };
 
 /** The server could not be reached, as opposed to it refusing something. */
 export class Unreachable extends Error {}

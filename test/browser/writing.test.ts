@@ -15,8 +15,8 @@ test('the sample paper, with its formulas, figures and diagram', async () => {
   await page.waitForTimeout(1500);
   if (process.env.SHOTS) {
     await page.screenshot({ path: join(process.env.SHOTS, 'write.png') });
-    await page.click('text=Projects');
-    await page.locator('.project').waitFor();
+    await page.click('text=Desk');
+    await page.locator('#projects').waitFor();
     await page.screenshot({ path: join(process.env.SHOTS, 'home.png') });
   }
 });
@@ -24,8 +24,9 @@ test('the sample paper, with its formulas, figures and diagram', async () => {
 test('from a name to a saved paper', async () => {
   const page = await person();
   await page.goto(url());
-  await page.fill('#title', 'Yeast growth');
-  await page.click('#new button');
+  await page.click('text=New project');
+  await page.fill('dialog input', 'Yeast growth');
+  await page.click('dialog >> text=Create');
   await page.click('text=New paper');
   await page.fill('dialog input[type=text]', 'How yeast grows');
   await page.click('dialog >> text=Create');
@@ -42,8 +43,8 @@ test('from a name to a saved paper', async () => {
   await page.locator('.graph button', { hasText: 'First words' }).click();
   await page.locator('.detail', { hasText: 'Robin Vale' }).waitFor();
   await page.click('dialog >> text=Close');
-  await page.click('text=Projects');
-  await page.locator('.project li', { hasText: 'How yeast grows' }).waitFor();
+  await page.click('text=Desk');
+  await page.locator('#writing', { hasText: 'How yeast grows' }).waitFor();
 });
 
 test('notes, pictures and removed files', async () => {

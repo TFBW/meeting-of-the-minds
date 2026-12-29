@@ -267,6 +267,9 @@ export async function earlier(repo: string): Promise<{ note: string; when: strin
 
 export const savedAt = async (repo: string) => text(repo, ['log', '-1', '--format=%aI', await head(repo)]);
 
+/** The first line of the note on the checkpoint that the working files are based on. */
+export const note = (repo: string) => text(repo, ['log', '-1', '--format=%B', BASE]).then((all) => all.split('\n')[0]!);
+
 /** Every checkpoint, each after the ones it came from. */
 export async function history(repo: string): Promise<Version[]> {
   const { out } = await run(repo, [
