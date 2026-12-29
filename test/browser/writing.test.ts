@@ -78,3 +78,36 @@ test('a figure that is a PDF', async () => {
   await page.locator('#files button', { hasText: 'plot.pdf' }).waitFor();
   await page.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>('#page img')].some((i) => i.naturalWidth > 100));
 });
+
+test('three panes, and one at a time on a narrow screen', async () => {
+  const { page } = await paper('# Heading\n\nWords.');
+  const names = Array.from({ length: 40 }, (_, i) => `note ${i + 1}.md`);
+  await page.setInputFiles(
+    '#pick',
+    names.map((name) => ({ name, mimeType: 'text/plain', buffer: Buffer.from('# ' + name) })),
+  );
+  await page.locator('#files button', { hasText: 'note 40.md' }).waitFor();
+  assert.deepEqual((await page.locator('#files button').allInnerTexts()).slice(0, 3), ['note 1.md', 'note 2.md', 'note 3.md']);
+  await page.locator('#files button', { hasText: 'note 38.md' }).click();
+  await page.locator('#page', { hasText: 'note 38.md' }).waitFor();
+  const seen = async () => Promise.all(['#side', '#edit', '#scroll'].map((s) => page.isVisible(s)));
+  assert.deepEqual(await seen(), [true, true, true]);
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, 'three.png') });
+
+  await page.setViewportSize({ width: 390, height: 780 });
+  assert.deepEqual(await seen(), [false, true, false]);
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, 'narrow-write.png') });
+  await page.click('#right');
+  assert.deepEqual(await seen(), [false, false, true]);
+  assert.equal(await page.isVisible('#right'), false);
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, 'narrow-read.png') });
+  await page.click('#left');
+  await page.click('#left');
+  assert.deepEqual(await seen(), [true, false, false]);
+  assert.ok((await page.locator('#side').boundingBox())!.width > 300);
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, 'narrow-files.png') });
+  await page.locator('#files button', { hasText: 'paper.md' }).click();
+  assert.deepEqual(await seen(), [false, true, false]);
+  assert.match(await text(page), /Heading/);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});
