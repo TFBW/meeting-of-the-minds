@@ -1,11 +1,24 @@
 // The library: everything the author has saved to read or cite, with one item open beside the list at /library#ref-...
 import { base64, call, el, type ProjectCard } from './api.ts';
 import { lookUp, readPdf, type Found } from './lookup.ts';
-import { heading, identify, isNote, lacking, short, state, toBib, TYPES, type Details, type Reference, type Type } from '../shared/reference.ts';
+import {
+  heading,
+  identify,
+  isbnIn,
+  isNote,
+  lacking,
+  short,
+  state,
+  toBib,
+  TYPES,
+  type Details,
+  type Identifier,
+  type Reference,
+  type Type,
+} from '../shared/reference.ts';
 
 type Item = Reference & { uses: { project: string; papers: string[] }[] };
 type New = Partial<Details> & { unchecked?: boolean; key?: string };
-type Identifier = { doi: string } | { arxiv: string };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 let items: Item[] = [],
@@ -54,10 +67,12 @@ function drawList() {
   show.value = chosen;
   if (show.selectedIndex < 0) show.value = '';
 
-  const words = $<HTMLInputElement>('search').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const asked = $<HTMLInputElement>('search').value;
+  const number = identify(asked);
+  const words = number && 'isbn' in number ? [number.isbn] : asked.toLowerCase().split(/\s+/).filter(Boolean);
   const found = items.filter((i) => {
     if (show.value && state(i) !== show.value && !i.uses.some((u) => u.project === show.value)) return false;
-    const text = [i.title, i.authors, i.year, i.container, i.publisher, i.note, i.quote, i.doi, i.arxiv, i.url, i.key, ...i.files.map((f) => f.name)]
+    const text = [i.title, i.authors, i.year, i.container, i.publisher, i.note, i.quote, i.doi, i.arxiv, i.isbn, i.url, i.key, ...i.files.map((f) => f.name)]
       .join('\n')
       .toLowerCase();
     return words.every((w) => text.includes(w));
@@ -106,11 +121,21 @@ const NAMES: Record<string, string> = {
   publisher: 'Publisher',
   doi: 'DOI',
   arxiv: 'arXiv number',
+  isbn: 'ISBN',
   url: 'Web address',
   note: 'Your private note',
   quote: 'Quotation',
 };
-const WIDTHS: Record<string, string> = { year: 'third', volume: 'third', issue: 'third', pages: 'half', publisher: 'half', doi: 'half', arxiv: 'half' };
+const WIDTHS: Record<string, string> = {
+  year: 'third',
+  volume: 'third',
+  issue: 'third',
+  pages: 'half',
+  publisher: 'half',
+  doi: 'half',
+  arxiv: 'half',
+  isbn: 'half',
+};
 const WITHIN: Partial<Record<Type, string>> = { article: 'Journal', conference: 'Conference', chapter: 'Book', webpage: 'Site' };
 /** What to ask for. Anything else that is already known is shown as well. */
 const ASK: Partial<Record<Type, string[]>> = {
@@ -118,10 +143,11 @@ const ASK: Partial<Record<Type, string[]>> = {
   conference: ['container', 'pages', 'publisher', 'doi'],
   chapter: ['container', 'pages', 'publisher', 'doi'],
   preprint: ['arxiv', 'doi'],
+  book: ['publisher', 'isbn', 'doi'],
   webpage: [],
-  other: ['container', 'publisher', 'doi'],
+  other: ['container', 'publisher', 'isbn', 'doi'],
 };
-const ORDER = ['title', 'authors', 'year', 'container', 'volume', 'issue', 'pages', 'publisher', 'doi', 'arxiv', 'url', 'quote'] as const;
+const ORDER = ['title', 'authors', 'year', 'container', 'volume', 'issue', 'pages', 'publisher', 'isbn', 'doi', 'arxiv', 'url', 'quote'] as const;
 
 async function change(item: Item, details: New) {
   await call('PUT', `/library/${item.id}`, details);
@@ -139,20 +165,25 @@ function field(item: Item, name: keyof Details) {
         const id = identify(value);
         if (id && 'doi' in id) value = id.doi;
       }
+      if (name === 'isbn') value = isbnIn(value) || value;
       try {
-        await change(item, { [name]: value });
+        // A title the author wrote is no longer a guess that a look-up may replace.
+        await change(item, { [name]: value, ...(name === 'title' && item.unchecked && !item.authors ? { unchecked: false } : {}) });
+        box.value = value;
       } catch (e) {
         box.value = was;
         throw e;
       }
       tell('Saved.');
-      if ((name === 'doi' || name === 'arxiv') && value && !item.title) await complete(item);
+      if ((name === 'doi' || name === 'arxiv' || name === 'isbn') && value && lacking(item).length) await complete(item);
       if (opened() === item) drawSummary(item);
       drawList();
     });
   return el('label', { className: WIDTHS[name] ?? '' }, name === 'container' ? (WITHIN[item.type as Type] ?? 'Published in') : NAMES[name]!, box);
 }
-const identifier = (d: New): Identifier | null => (d.doi ? { doi: d.doi } : d.arxiv ? { arxiv: d.arxiv } : null);
+/** The ISBN on anything but a book belongs to the book it is in. */
+const identifier = (d: New): Identifier | null =>
+  d.doi ? { doi: d.doi } : d.arxiv ? { arxiv: d.arxiv } : d.isbn && (d.type === 'book' || d.type === 'other') ? { isbn: d.isbn } : null;
 
 /** Those a registry should know, but that were saved while it could not be reached. */
 const unfinished = () => items.filter((i) => identifier(i) && lacking(i).length);
@@ -174,9 +205,10 @@ async function completeAll() {
 }
 /** Fills in what is empty, and leaves what the author wrote. Gives the number of fields filled in, or null if no registry knows it. */
 async function fill(item: Item): Promise<number | null> {
-  const found = await lookUp(identifier(item)!);
+  const id = identifier(item)!;
+  const found = await lookUp(id);
   if (!found) return null;
-  const guessed = item.unchecked && !item.authors && !!found.title; // the title was only the largest words on the first page
+  const guessed = item.unchecked && !item.authors && !!found.title && !('isbn' in id); // the title was only the largest words on the first page
   const wanted = Object.fromEntries(
     Object.entries(found).filter(
       ([name, value]) =>
@@ -416,11 +448,11 @@ async function saveFile(file: File): Promise<{ id: string; already: boolean }> {
   const name = file.name.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
   let wanted: New = { type: 'other', title: name };
   if (/\.pdf$/i.test(file.name)) {
-    const { id, title } = await readPdf(file).catch(() => ({ id: null, title: '' }));
-    wanted = { type: 'article', title: title || name, unchecked: true };
+    const { id, title, long } = await readPdf(file).catch(() => ({ id: null, title: '', long: false }));
+    wanted = { type: long ? 'book' : 'article', title: title || name, unchecked: true };
     if (id) {
       const { found, trouble } = await details(id);
-      wanted = trouble ? { ...wanted, ...id } : { ...found, unchecked: true };
+      wanted = trouble ? { ...wanted, ...id, ...('isbn' in id ? { type: 'book' } : {}) } : { ...found, unchecked: true };
     }
   }
   const saved = await save(wanted);

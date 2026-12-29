@@ -1,7 +1,7 @@
 // Reads a .bib file into the library. It is apart from the library page because it brings the maths and LaTeX readers with it.
 // @ts-ignore
 import { parseBib, people, plain } from '../shared/render.js';
-import { identify, type Details, type Type } from '../shared/reference.ts';
+import { identify, isbnIn, type Details, type Type } from '../shared/reference.ts';
 
 const KINDS: Record<string, Type> = {
   article: 'article',
@@ -39,6 +39,7 @@ export function fromBib(source: string): (Partial<Details> & { key: string })[] 
       publisher: get('publisher', 'school', 'institution'),
       doi: doi && 'doi' in doi ? doi.doi : '',
       arxiv: eprint && 'arxiv' in eprint ? eprint.arxiv : '',
+      isbn: isbnIn(f.isbn ?? ''),
       url: /^https?:\/\/\S+$/.test(f.url ?? '') ? f.url!.replace(/\\/g, '') : '',
       note: get('annote'),
     };

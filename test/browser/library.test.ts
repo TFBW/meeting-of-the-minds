@@ -31,13 +31,33 @@ async function registries(page: Page) {
       : route.fulfill({ status: 404, headers, body: '' }),
   );
   await page.route('https://api.datacite.org/**', (route) => route.fulfill({ status: 404, headers, body: '' }));
+  await page.route('https://openlibrary.org/**', (route) =>
+    route.fulfill({
+      headers,
+      json: route.request().url().includes('ISBN:9780262033848')
+        ? {
+            'ISBN:9780262033848': {
+              title: 'Vessels',
+              subtitle: 'a history',
+              authors: [{ name: 'Jan van der Berg' }, { name: 'Flask Society of Ghent' }],
+              publishers: [{ name: 'Example Press' }],
+              publish_date: 'August 2009',
+            },
+          }
+        : {},
+    }),
+  );
 }
 /** A one-page PDF with these lines on it, the first one large. */
 function pdf(...lines: string[]): Buffer {
+  return pages(1, ...lines);
+}
+/** The same page, this many times. */
+function pages(count: number, ...lines: string[]): Buffer {
   const words = lines.map((l, i) => `BT /F1 ${i ? 10 : 22} Tf 40 ${740 - i * 40} Td (${l}) Tj ET`).join('\n');
   const parts = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    `<< /Type /Pages /Kids [${'3 0 R '.repeat(count)}] /Count ${count} >>`,
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
     `<< /Length ${words.length} >>\nstream\n${words}\nendstream`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
@@ -120,6 +140,41 @@ test('PDFs fill in their own details, and the same one is not saved twice', asyn
   await page.click('[aria-label="Remove known.pdf"]');
   await page.click('dialog .go');
   await page.locator('#item >> text=Open PDF').waitFor({ state: 'detached' });
+});
+
+test('books are found by ISBN, and what the author typed is kept', async () => {
+  const page = await open();
+  await page.setInputFiles('#pick', [file('vessels.pdf', pages(80, 'The largest words here', 'ISBN-13: 978-0-262-03384-8'))]);
+  await said(page, 'Saved 1 item.');
+  assert.equal(await page.innerText('#item h2'), 'Vessels: a history');
+  assert.equal(await page.inputValue('#field-type'), 'book');
+  assert.equal(await page.inputValue('#field-authors'), 'van der Berg, Jan\nFlask Society of Ghent');
+  assert.equal(await page.inputValue('#field-year'), '2009');
+  await page.click('text=Remove from library');
+  await page.click('dialog .go');
+  await said(page, 'Removed.');
+
+  // A book with no ISBN inside, whose title was put right by hand. The rest comes from the ISBN.
+  await page.setInputFiles('#pick', [file('from-the-author.pdf', pages(80, 'Not really the title of it'))]);
+  await said(page, 'Saved 1 item.');
+  assert.equal(await page.inputValue('#field-type'), 'book');
+  await page.fill('#field-title', 'My own title');
+  await page.fill('#field-note', 'ISBN in the note');
+  await page.fill('#field-isbn', '0-262-03384-4');
+  await page.keyboard.press('Tab');
+  await said(page, 'Filled in the details that were empty.');
+  assert.equal(await page.inputValue('#field-isbn'), '9780262033848');
+  assert.equal(await page.inputValue('#field-title'), 'My own title');
+  assert.equal(await page.inputValue('#field-note'), 'ISBN in the note');
+  assert.equal(await page.inputValue('#field-publisher'), 'Example Press');
+  await page.locator('#item >> text=Open PDF').waitFor();
+  await shot(page, 'library-book');
+  await put(page, 'ISBN 978-0-262-03384-8');
+  await said(page, 'That was already in your library.');
+  await page.fill('#field-isbn', '978-0-262-03384-9');
+  await page.locator('#field-isbn').blur();
+  await page.locator('#problem', { hasText: 'does not look like an ISBN' }).waitFor();
+  expected(/status of (404|400)/);
 });
 
 test('a .bib file, a web page, searching and removing', async () => {

@@ -27,6 +27,7 @@ export const FIELDS = [
   'publisher',
   'doi',
   'arxiv',
+  'isbn', // always as 13 digits
   'url',
   'note', // the author's own words, which never leave the library
   'quote',
@@ -59,7 +60,7 @@ export function lacking(r: Details): string[] {
   return missing;
 }
 /** A note is something whose source is not known yet. */
-export const isNote = (r: Details, files = 0) => !files && !r.title && !r.authors && !r.doi && !r.arxiv && !r.url;
+export const isNote = (r: Details, files = 0) => !files && !r.title && !r.authors && !r.doi && !r.arxiv && !r.isbn && !r.url;
 export const state = (r: Reference) => (isNote(r, r.files.length) ? 'Note' : lacking(r).length ? 'Needs details' : 'Ready to cite');
 
 export const people = (r: Details) =>
@@ -75,7 +76,14 @@ export function short(r: Details): string {
   return [who, r.year].filter(Boolean).join(', ');
 }
 export const heading = (r: Reference) =>
-  r.title || (r.note && `“${r.note.split('\n')[0]!.slice(0, 120)}”`) || r.doi || (r.arxiv && `arXiv:${r.arxiv}`) || r.url || r.files[0]?.name || 'Untitled';
+  r.title ||
+  (r.note && `“${r.note.split('\n')[0]!.slice(0, 120)}”`) ||
+  r.doi ||
+  (r.arxiv && `arXiv:${r.arxiv}`) ||
+  (r.isbn && `ISBN ${r.isbn}`) ||
+  r.url ||
+  r.files[0]?.name ||
+  'Untitled';
 
 export function makeKey(r: Reference, taken: Set<string>): string {
   const simple = (s: string) =>
@@ -123,6 +131,7 @@ export function toBib(r: Reference): string {
     ['pages', braced(r.pages).replace(/\s*[-–—]+\s*/, '--')],
     [r.type === 'thesis' ? 'school' : r.type === 'report' ? 'institution' : 'publisher', braced(r.publisher)],
     ['doi', plainly(r.doi)],
+    ['isbn', plainly(r.isbn)],
     ['eprint', plainly(r.arxiv)],
     ['url', r.doi ? '' : plainly(r.url || (r.arxiv && `https://arxiv.org/abs/${r.arxiv}`))],
     ['note', r.type === 'webpage' ? `Accessed ${r.added.slice(0, 10)}` : ''],
@@ -166,9 +175,29 @@ export function place(bib: string, r: Reference): string | null {
   return bib.trim() ? `${bib.trimEnd()}\n\n${entry}` : entry;
 }
 
+export type Identifier = { doi: string } | { arxiv: string } | { isbn: string };
+
+/** The first ISBN in some text whose last digit checks, as 13 digits. Outside a book, only one that is all of the text will do. */
+export function isbnIn(text: string, labelled = false): string {
+  const number = String.raw`((?:97[89][-\s\u2010-\u2015]{0,3})?(?:\d[-\s\u2010-\u2015]{0,3}){9}[\dXx])(?!\d)`;
+  const all = new RegExp(labelled ? String.raw`ISBN\D{0,30}?(?:1[03]\D{1,20}?)?` + number : String.raw`^\s*(?:ISBN(?:-?1[03])?[:\s]*)?` + number, 'gi');
+  for (const [, found] of text.matchAll(all)) {
+    const d = found!.replace(/[^\dXx]/g, '').toUpperCase();
+    const sum = (weight: (i: number) => number) => [...d].reduce((t, c, i) => t + (c === 'X' ? 10 : Number(c)) * weight(i), 0);
+    if (d.length === 13 && sum((i) => (i % 2 ? 3 : 1)) % 10 === 0) return d;
+    if (d.length === 10 && sum((i) => 10 - i) % 11 === 0) {
+      const stem = '978' + d.slice(0, 9);
+      return stem + ((10 - ([...stem].reduce((t, c, i) => t + Number(c) * (i % 2 ? 3 : 1), 0) % 10)) % 10);
+    }
+  }
+  return '';
+}
+
 /** Finds the identifier in something typed or pasted. */
-export function identify(s: string): { doi: string } | { arxiv: string } | { url: string } | null {
+export function identify(s: string): Identifier | { url: string } | null {
   const text = s.trim();
+  const isbn = /^(ISBN\b)?[-:\s\dXx\u2010-\u2015]+$/i.test(text) && isbnIn(text);
+  if (isbn) return { isbn };
   const arxiv = /^(?:arxiv:\s*|https?:\/\/(?:www\.)?arxiv\.org\/(?:abs|pdf)\/)([a-z-]+(?:\.[a-z]{2})?\/\d{7}|\d{4}\.\d{4,5})(v\d+)?(?:\.pdf)?\/?$/i.exec(text);
   if (arxiv) return { arxiv: arxiv[1]! };
   const doi = /^(?:doi:\s*|https?:\/\/(?:dx\.)?doi\.org\/)?(10\.\d{4,9}\/\S+)$/i.exec(text);

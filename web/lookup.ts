@@ -1,5 +1,5 @@
-// Fills in a reference from its DOI or arXiv number, and finds those in a PDF. It all runs in the browser.
-import { tidyDoi, type Details, type Type } from '../shared/reference.ts';
+// Fills in a reference from its DOI, arXiv number or ISBN, and finds those in a PDF. It all runs in the browser.
+import { isbnIn, tidyDoi, type Details, type Identifier, type Type } from '../shared/reference.ts';
 
 export type Found = Partial<Details>;
 
@@ -32,11 +32,11 @@ let last: Promise<unknown> = Promise.resolve();
  * One question at a time, with a gap, because the registries refuse anyone who asks faster. Crossref's refusal cannot be told
  * from a lost connection here, since it lacks the header that lets a page read it. So every failure is tried again.
  */
-function ask(url: string): Promise<any> {
+function ask(url: string, once = false): Promise<any> {
   const answer = last.then(async () => {
     const { host } = new URL(url);
     const troubled = Date.now() - (failedAt.get(host) ?? 0) < 60000; // do not hold up a pile of files for a registry that is down
-    for (const pause of troubled ? [0] : [1500, 4000, 0]) {
+    for (const pause of troubled || once ? [0] : [1500, 4000, 0]) {
       const res = await fetch(url, { signal: AbortSignal.timeout(10000), referrerPolicy: 'no-referrer' }).catch(() => null);
       if (res?.ok || res?.status === 404) {
         failedAt.delete(host);
@@ -44,7 +44,7 @@ function ask(url: string): Promise<any> {
       }
       await wait(pause);
     }
-    failedAt.set(host, Date.now());
+    if (!once) failedAt.set(host, Date.now());
     throw new Error('The registry of references is busy or cannot be reached.');
   });
   last = answer.catch(() => null).then(() => wait(700));
@@ -56,12 +56,15 @@ const text = (v: unknown) => (v === undefined || v === null ? '' : String(v));
 const person = (family?: string, given?: string, name?: string) => (family ? [family, given].filter(Boolean).join(', ') : (name ?? '')).trim();
 
 /** Gives null if the registries do not know it. */
-export async function lookUp(id: { doi: string } | { arxiv: string }): Promise<Found | null> {
+export async function lookUp(id: Identifier): Promise<Found | null> {
+  if ('isbn' in id) return book(id.isbn);
   if ('arxiv' in id) return fromDataCite(`10.48550/arxiv.${id.arxiv}`, id.arxiv);
   const arxiv = /^10\.48550\/arxiv\.(.+)$/.exec(id.doi);
   if (arxiv) return fromDataCite(id.doi, arxiv[1]);
   const m = (await ask(`https://api.crossref.org/works/${encodeURIComponent(id.doi)}`))?.message;
-  if (!m) return fromDataCite(id.doi);
+  return m ? { ...fromCrossref(m), doi: id.doi } : fromDataCite(id.doi);
+}
+function fromCrossref(m: any): Found {
   return {
     type: KINDS[m.type] ?? 'other',
     title: plain([m.title?.[0], m.subtitle?.[0]].filter(Boolean).join(': ')),
@@ -75,8 +78,39 @@ export async function lookUp(id: { doi: string } | { arxiv: string }): Promise<F
     issue: text(m.issue),
     pages: text(m.page ?? m['article-number']),
     publisher: text(m.publisher),
-    doi: id.doi,
+    doi: tidyDoi(text(m.DOI)),
   };
+}
+/** Crossref knows books that have a DOI, and has its names in order. Open Library knows most of the others. */
+async function book(isbn: string): Promise<Found | null> {
+  let trouble: unknown;
+  const kinds = ['book', 'monograph', 'edited-book', 'reference-book'].map((k) => `,type:${k}`).join('');
+  try {
+    const known = (await ask(`https://api.crossref.org/works?filter=isbn:${isbn}${kinds}&rows=1`, true))?.message?.items?.[0];
+    if (known) return { ...fromCrossref(known), type: 'book', isbn };
+  } catch (e) {
+    trouble = e;
+  }
+  const b = (await ask(`https://openlibrary.org/api/books?bibkeys=ISBN:${isbn}&jscmd=data&format=json`))?.[`ISBN:${isbn}`];
+  if (!b && trouble) throw trouble;
+  if (!b) return null;
+  return {
+    type: 'book',
+    title: plain([b.title, b.subtitle].filter(Boolean).join(': ')),
+    authors: (b.authors ?? [])
+      .map((a: any) => familyFirst(plain(a.name)))
+      .filter(Boolean)
+      .join('\n'),
+    year: /\b\d{4}\b/.exec(text(b.publish_date))?.[0] ?? '',
+    publisher: plain(b.publishers?.[0]?.name),
+    isbn,
+  };
+}
+/** "Jan van der Berg" as "van der Berg, Jan". A name that looks like a group's is left alone. */
+function familyFirst(name: string): string {
+  if (name.includes(',') || /\b(of|and|for|the|group|society|association|institute|university|committee|press|staff|inc)\b/i.test(name)) return name;
+  const [, given, family] = /^(.+?)\s+((?:\p{Ll}[\p{L}']*\s+)*\S+(?:\s+(?:Jr|Sr|II|III|IV)\.?)?)$/u.exec(name) ?? [];
+  return family ? `${family}, ${given}` : name;
 }
 async function fromDataCite(doi: string, arxiv?: string): Promise<Found | null> {
   const a = (await ask(`https://api.datacite.org/dois/${encodeURIComponent(doi)}`))?.data?.attributes;
@@ -106,8 +140,10 @@ const doiIn = (s: string) => {
 };
 let library: Promise<any> | undefined;
 
-/** Reads the first two pages for an identifier. If there is none, the largest words on page one are probably the title. */
-export async function readPdf(file: Blob): Promise<{ id: { doi: string } | { arxiv: string } | null; title: string }> {
+const BOOK = 60; // pages. Something shorter may mention the ISBN of the book it came from.
+
+/** Reads the first pages for an identifier. If there is none, the largest words on page one are probably the title. */
+export async function readPdf(file: Blob): Promise<{ id: Identifier | null; title: string; long: boolean }> {
   // @ts-ignore This is a separate file that the build puts beside the page.
   library ??= import('/pdf.js').then((p: any) => ((p.GlobalWorkerOptions.workerSrc = '/pdf.worker.js'), p));
   const pdf = await library;
@@ -131,9 +167,15 @@ export async function readPdf(file: Blob): Promise<{ id: { doi: string } | { arx
     }
     const stamp = ARXIV.exec(pages[0] ?? '');
     const hidden = JSON.stringify([about?.info ?? {}, about?.metadata ? [...about.metadata] : []]);
-    const id = doiIn(hidden) ?? (stamp ? { arxiv: stamp[1]! } : (doiIn(pages[0] ?? '') ?? doiIn(pages[1] ?? '') ?? null));
+    let id: Identifier | null = doiIn(hidden) ?? (stamp ? { arxiv: stamp[1]! } : (doiIn(pages[0] ?? '') ?? doiIn(pages[1] ?? '') ?? null));
+    const long = doc.numPages >= BOOK;
+    for (let n = 1; long && !id && n <= 12; n++) {
+      const { items } = await (await doc.getPage(n)).getTextContent();
+      const isbn = isbnIn(items.map((i: any) => (i.str ?? '') + (i.hasEOL ? '\n' : '')).join(''), true);
+      if (isbn) id = { isbn };
+    }
     const largest = runs.filter((r) => (r.text.match(/\p{L}/gu)?.length ?? 0) >= 15).sort((a, b) => b.size - a.size)[0];
-    return { id, title: (largest?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 300) };
+    return { id, long, title: (largest?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 300) };
   } finally {
     void task.destroy();
   }

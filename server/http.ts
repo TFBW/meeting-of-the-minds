@@ -7,8 +7,8 @@ import { checkName, kindOf, Problem, Store } from './store.ts';
 
 const MAX_BODY = 80 * 1024 * 1024;
 const MAX_FILE = 25 * 1024 * 1024;
-/** The library page may also ask the registries of DOIs and preprints for the details of a reference. */
-const REGISTRIES = 'https://api.crossref.org https://api.datacite.org';
+/** The library page may also ask the registries of DOIs, preprints and books for the details of a reference. */
+const REGISTRIES = 'https://api.crossref.org https://api.datacite.org https://openlibrary.org';
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',

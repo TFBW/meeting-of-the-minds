@@ -62,9 +62,9 @@ The browser does as much of the work as it can. The server has the last word on 
 When saving, the browser sends the files that changed and the version they started from. If someone saved in between, the
 server combines the two. If both changed the same passage, it saves nothing, and the page says so until the author chooses.
 
-The library fills in a reference from its DOI or arXiv number. The browser asks [Crossref](https://www.crossref.org) or
-[DataCite](https://datacite.org) directly, and sends them only that number. PDFs are read in the browser and are not sent to
-either.
+The library fills in a reference from its DOI, arXiv number or ISBN. The browser asks [Crossref](https://www.crossref.org) or
+[DataCite](https://datacite.org) directly, or [Open Library](https://openlibrary.org) for books, and sends them only that number. PDFs are read in the browser and are not sent to
+any of them.
 
 ### Adding a screen to the top bar
 

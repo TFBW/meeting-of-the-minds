@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as git from './git.ts';
-import { entryOf, FIELDS, identify, isKey, makeKey, place, TYPES, type Details, type Reference } from '../shared/reference.ts';
+import { entryOf, FIELDS, identify, isbnIn, isKey, makeKey, place, TYPES, type Details, type Reference } from '../shared/reference.ts';
 import { Problem, type Store } from './store.ts';
 
 const ID = /^ref-[a-z2-7]{16}$/;
@@ -38,7 +38,7 @@ export class Library {
       this.#repo,
       list.map((e) => e.oid),
     );
-    return data.map((d) => JSON.parse(d.toString()) as Reference).sort((a, b) => b.added.localeCompare(a.added));
+    return data.map((d) => ({ ...EMPTY, ...JSON.parse(d.toString()) }) as Reference).sort((a, b) => b.added.localeCompare(a.added));
   }
 
   async #one(id: string): Promise<Reference> {
@@ -89,7 +89,13 @@ export class Library {
       const made: Reference[] = [];
       const already: string[] = [];
       const ids = details.map((d) => {
-        const same = [...here, ...made].find((r) => (d.doi && r.doi === d.doi) || (d.arxiv && r.arxiv === d.arxiv) || (d.url && r.url === d.url));
+        const same = [...here, ...made].find(
+          (r) =>
+            (d.doi && r.doi === d.doi) ||
+            (d.arxiv && r.arxiv === d.arxiv) ||
+            (d.url && r.url === d.url) ||
+            (d.isbn && d.type === 'book' && r.type === 'book' && r.isbn === d.isbn),
+        );
         if (same) {
           already.push(same.id);
           return same.id;
@@ -214,6 +220,11 @@ function read(given: any): Partial<Details> {
     const id = identify(found.doi);
     if (!id || !('doi' in id)) throw new Problem(400, 'That does not look like a DOI. One starts with 10. and has a slash in it.');
     found.doi = id.doi;
+  }
+  if (found.isbn) {
+    const isbn = isbnIn(found.isbn);
+    if (!isbn) throw new Problem(400, 'That does not look like an ISBN. One has 10 or 13 digits, and the last one has to fit the others.');
+    found.isbn = isbn;
   }
   if (found.url && !/^https?:\/\//i.test(found.url)) throw new Problem(400, 'A web address has to start with http:// or https://.');
   return found;

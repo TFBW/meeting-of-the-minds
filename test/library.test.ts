@@ -4,7 +4,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { entries, identify, lacking, place, toBib, type Reference } from '../shared/reference.ts';
+import { entries, identify, isbnIn, lacking, place, toBib, type Reference } from '../shared/reference.ts';
 import { Store } from '../server/store.ts';
 import * as git from '../server/git.ts';
 
@@ -40,6 +40,12 @@ test('identifiers are recognised in what people paste', () => {
   assert.deepEqual(identify('https://example.org/a?b=c'), { url: 'https://example.org/a?b=c' });
   assert.equal(identify('the study B. mentioned, 10.1000/x'), null);
   assert.equal(identify('javascript:alert(1)'), null);
+  assert.deepEqual(identify('ISBN 978-0-262-03384-8'), { isbn: '9780262033848' });
+  assert.deepEqual(identify('0-262-03384-4'), { isbn: '9780262033848' });
+  assert.deepEqual(identify('ISBN-10: 080442957X'), { isbn: '9780804429573' });
+  assert.equal(identify('978-0-262-03384-9'), null); // a wrong digit
+  assert.equal(isbnIn('© 2009\nISBN-13 (hardcover): 978-0-262-\n03384-8\nISBN 0-262-53305-7', true), '9780262033848');
+  assert.equal(isbnIn('Call 0262033844 or ISBN 1234567890', true), '');
 });
 
 test('an item grows from a note to a reference, and keeps its history', async () => {
@@ -61,6 +67,21 @@ test('an item grows from a note to a reference, and keeps its history', async ()
     (await readdir(copy)).filter((n) => n !== '.git'),
     [`${id}.json`],
   );
+});
+
+test('a book has an ISBN, and what is in a book may share it', async () => {
+  const id = await add({ type: 'book', title: 'Algorithms', isbn: '0-262-03384-4' });
+  assert.equal((await one(id)).isbn, '9780262033848');
+  assert.match(toBib(await one(id)), /isbn = \{9780262033848\}/);
+  assert.equal(await add({ type: 'book', isbn: '9780262033848' }), id);
+  assert.notEqual(await add({ type: 'chapter', title: 'Sorting', isbn: '9780262033848' }), id);
+  await assert.rejects(store.library.edit(id, { isbn: '978-0-262-03384-9' }), /does not look like an ISBN/);
+  // An item saved before there were ISBNs has none, and can be given one.
+  const old = await one(await add({ type: 'book', title: 'Old' }));
+  const { isbn, uses, ...record } = old;
+  const author = await store.author();
+  await git.record(join(dir, 'library/records.git'), author, [{ name: `${old.id}.json`, data: Buffer.from(JSON.stringify(record)) }], 'As it was');
+  assert.equal((await one(old.id)).isbn, '');
 });
 
 test('files are kept once, outside git, and move to the removed folder', async () => {
@@ -106,7 +127,7 @@ test('a paper gets its own copy of a reference, which can be brought up to date'
 
 test("an entry the author typed is never overwritten by someone else's", () => {
   const item = { ...YEAST, doi: '10.1000/abc.1', id: 'ref-aaaaaaaaaaaaaaaa', key: 'carlson1913', files: [], added: '2026-01-01' } as unknown as Reference;
-  for (const f of ['arxiv', 'url', 'volume', 'issue', 'pages', 'publisher', 'note', 'quote']) (item as any)[f] ??= '';
+  for (const f of ['arxiv', 'isbn', 'url', 'volume', 'issue', 'pages', 'publisher', 'note', 'quote']) (item as any)[f] ??= '';
   const before = '% my list\n@book{other, title={One {nested} thing}}\n\n';
   assert.equal(place(before + '@misc{carlson1913, title={Something else}}\n', item), null);
   const same = place(before + '@article{carlson1913, doi={10.1000/ABC.1}}\n\n@misc{z, title={Z}}\n', item)!;
