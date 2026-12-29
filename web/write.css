@@ -518,6 +518,7 @@ body > main {
 }
 #earlier {
   grid-row: 3;
+  min-height: 36px; /* no jump when the button goes */
   display: flex;
   flex-wrap: wrap;
   gap: 4px 16px;
