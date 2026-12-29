@@ -21,7 +21,7 @@ test('the desk, from empty to several papers', async () => {
   await page.locator('h1', { hasText: 'Growth in closed vessels' }).waitFor();
   await page.locator('#papers', { hasText: 'There are no papers here yet.' }).waitFor();
   const project = new URL(page.url()).hash.slice(1);
-  await page.click('text=Desk');
+  await page.click('#screens >> text=Desk');
   await page.locator('#writing', { hasText: 'The papers you work on will appear here.' }).waitFor();
 
   const older = await store.createPaper(project, 'Counting cells', 'md');
@@ -40,7 +40,7 @@ test('the desk, from empty to several papers', async () => {
   await page.keyboard.type('Two.');
   await saved(page);
 
-  await page.click('text=Desk');
+  await page.click('#screens >> text=Desk');
   await page.locator('.last', { hasText: 'Filling a flask' }).waitFor();
   assert.match(await page.innerText('.last'), /Changed since the last checkpoint, “Started the paper”/);
   assert.match(await page.innerText('#writing li'), /Counting cells[\s\S]*No changes/);
@@ -59,7 +59,7 @@ test('renaming and removing, from a project', async () => {
   const project = await store.createProject('Old name');
   await store.createPaper(project, 'Unwanted', 'md');
   const page = await person();
-  await page.goto(url('#' + project));
+  await page.goto(url('projects#' + project));
   await page.click('[aria-label="Rename Old name"]');
   await page.fill('dialog input', 'New name');
   await page.click('dialog .go');
@@ -69,9 +69,9 @@ test('renaming and removing, from a project', async () => {
   await page.locator('#papers', { hasText: 'There are no papers here yet.' }).waitFor();
   await page.click('[aria-label="Remove New name"]');
   await page.click('dialog .go');
-  await page.locator('h1', { hasText: 'Your desk' }).waitFor();
+  await page.locator('h1', { hasText: /^Projects$/ }).waitFor();
   assert.equal(await page.locator('#projects', { hasText: 'New name' }).count(), 0);
-  await page.goto(url('#' + project));
+  await page.goto(url('projects#' + project));
   await page.reload();
   await page.locator('#problem', { hasText: 'That project is not here.' }).waitFor();
 });
@@ -85,4 +85,33 @@ test('the desk on a phone', async () => {
   await page.locator('.last').waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await shot(page, 'desk-phone');
+});
+
+test('the top bar is the same everywhere', async () => {
+  const project = await store.createProject('Places');
+  const paper = await store.createPaper(project, 'A paper', 'md');
+  const page = await person();
+  const bar = async () => {
+    const box = await page.locator('#screens').boundingBox();
+    return { at: [box!.x, box!.y], lit: await page.innerText('#screens [aria-current]'), all: await page.locator('#screens a').allInnerTexts() };
+  };
+  await page.goto(url());
+  await page.locator('.last').waitFor();
+  const desk = await bar();
+  assert.equal(desk.lit, 'Desk');
+  assert.equal(desk.all[0], 'Desk');
+  await page.click('#screens >> text=Projects');
+  await page.locator('#projects a', { hasText: 'Places' }).waitFor();
+  assert.deepEqual(await bar(), { ...desk, lit: 'Projects' });
+  await shot(page, 'projects');
+  await page.click('#projects a >> text=Places');
+  await page.locator('h1', { hasText: 'Places' }).waitFor();
+  await go(page, paper);
+  assert.deepEqual(await bar(), { ...desk, lit: 'Projects' });
+  await shot(page, 'bar-editor');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot(page, 'bar-editor-phone');
+  await page.click('#screens >> text=Projects');
+  await page.locator('h1', { hasText: /^Projects$/ }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
 });

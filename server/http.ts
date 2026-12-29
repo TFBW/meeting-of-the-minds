@@ -26,6 +26,9 @@ const TYPES: Record<string, string> = {
 const PAGE_POLICY =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' blob:; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
+/** The addresses of the screens in the top bar. */
+const SCREENS: Record<string, string> = { '/': 'home.html', '/projects': 'projects.html' };
+
 type Call = { store: Store; params: string[]; body: () => Promise<any>; query: URLSearchParams; res: ServerResponse };
 type Route = [method: string, path: RegExp, run: (call: Call) => Promise<unknown>];
 const ONE = '/api/items/([a-z0-9-]+)';
@@ -225,7 +228,7 @@ export function serve(store: Store, pages: string): Server {
         return;
       }
       if (req.method !== 'GET') throw new Problem(405, 'There is nothing at this address.');
-      const file = path === '/' ? 'home.html' : /^\/(project|paper)-[a-z2-7]{16}$/.test(path) ? 'write.html' : normalize(path).replace(/^[/\\]+/, '');
+      const file = SCREENS[path] ?? (/^\/(project|paper)-[a-z2-7]{16}$/.test(path) ? 'write.html' : normalize(path).replace(/^[/\\]+/, ''));
       const type = TYPES[extname(file)];
       const data = type && !file.startsWith('..') && !file.includes('\0') ? await readFile(join(pages, file)).catch(() => null) : null;
       if (!data) throw new Problem(404, 'There is nothing at this address.');

@@ -70,3 +70,50 @@ button:disabled {
   opacity: 0.6;
   cursor: default;
 }
+
+/* ---------- the top bar, the same on every screen ---------- */
+#bar {
+  background: var(--bar);
+  color: #fff;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: center;
+  padding: 6px 16px;
+  min-height: 52px;
+}
+#bar .gap {
+  flex: 1;
+}
+#site {
+  font:
+    600 20px/1.2 'STIX Two Text',
+    Georgia,
+    serif;
+}
+#screens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+#screens a {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 5px;
+  color: #fff;
+  text-decoration: none;
+}
+#screens a:hover {
+  background: #ffffff26;
+}
+#screens a[aria-current] {
+  background: #fff;
+  color: #0b3a66;
+}
+@media (max-width: 1100px) {
+  #site {
+    display: none;
+  }
+}

@@ -58,6 +58,15 @@ The browser does as much of the work as it can. The server has the last word on 
 When saving, the browser sends the files that changed and the version they started from. If someone saved in between, the
 server combines the two. If both changed the same passage, it saves nothing, and the page says so until the author chooses.
 
+### Adding a screen to the top bar
+
+The buttons are the same on every page, and are put in when the pages are built.
+
+1. Make the page in `web/`, with `<!-- screens -->` inside its `<header id="bar">`, as in `web/home.html`. Its style sheet imports `shared.css`,
+   which holds the look of the bar.
+2. In `scripts/build.mjs`, add its button to `SCREENS`, the page to `PAGES`, and its script and style sheet to `entryPoints`.
+3. In `server/http.ts`, add its address to `SCREENS`.
+
 ## Check it
 
 ```sh

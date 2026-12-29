@@ -1,4 +1,4 @@
-// The desk: panes that each sum up one part of your work. It also shows one project, at /#project-...
+// The desk, with panes that each sum up one part of your work, and the projects screen. One project is at /projects#project-...
 import { base64, call, el, when, type Card, type PaperCard, type ProjectCard } from './api.ts';
 import { SAMPLES } from './samples.js';
 
@@ -35,7 +35,7 @@ const textField = (label: string, value = '') => [
 
 async function newProject() {
   const answer = await askFor('New project', 'Create', textField('What are you working on?'));
-  if (answer) location.hash = (await call('POST', '/projects', Object.fromEntries(answer))).id;
+  if (answer) location.href = '/projects#' + (await call('POST', '/projects', Object.fromEntries(answer))).id;
 }
 async function newPaper(project: string) {
   const choice = (value: string, label: string, checked: boolean) =>
@@ -122,12 +122,12 @@ function drawWriting(papers: Recent[]) {
     ),
   );
 }
-function drawProjects(projects: ProjectCard[]) {
+function drawProjects(projects: ProjectCard[], title = 'Projects') {
   const about = (p: ProjectCard) => [count(p.papers.length, 'paper'), ...(p.files ? [count(p.files, 'file')] : [])].join(', ');
   return pane(
     'projects',
-    'Projects',
-    el('ul', {}, ...projects.map((p) => row('#' + p.id, p.title, about(p)))),
+    title,
+    el('ul', {}, ...projects.map((p) => row('/projects#' + p.id, p.title, about(p)))),
     el('div', {}, action('New project', newProject)),
   );
 }
@@ -143,7 +143,6 @@ function drawWelcome() {
 function drawProject(project: ProjectCard) {
   const papers = project.papers.map((p) => row('/' + p.id, p.title, `Saved ${when(p.saved)}`, menu(p, 'This paper leaves the project.')));
   return [
-    el('a', { href: '/#', className: 'back', textContent: 'Desk' }),
     el('div', { className: 'heading' }, el('h1', { textContent: project.title }), menu(project, 'The project goes, with all its papers.')),
     el(
       'div',
@@ -168,24 +167,31 @@ function drawProject(project: ProjectCard) {
   ];
 }
 
+const heading = (title: string) => el('div', { className: 'heading' }, el('h1', { textContent: title }));
+const inProjects = location.pathname === '/projects';
 let turn = 0;
 async function show() {
   const mine = ++turn;
   const [me, projects] = await Promise.all([call('GET', '/me'), call<ProjectCard[]>('GET', '/projects')]);
   if (mine !== turn) return; // another page was asked for in the meantime
   $('who').hidden = !!me.name;
+  $('screens').hidden = !me.name;
   $('content').hidden = !me.name;
   $('me').hidden = !me.name;
   $('me').textContent = `Writing as ${me.name}`;
   $<HTMLInputElement>('name').value = me.name;
   const wanted = location.hash.slice(1);
   const project = projects.find((p) => p.id === wanted);
-  document.title = project?.title ?? 'Your desk';
+  document.title = project?.title ?? (inProjects ? 'Projects' : 'Your desk');
   if (project) return $('content').replaceChildren(...drawProject(project));
+  if (inProjects) {
+    $('content').replaceChildren(heading('Projects'), projects.length ? drawProjects(projects, 'Your projects') : drawWelcome());
+    if (wanted) throw new Error('That project is not here. It may have been removed.');
+    return;
+  }
   const papers = projects.flatMap((project) => project.papers.map((p) => ({ ...p, project }))).sort((a, b) => Date.parse(b.saved) - Date.parse(a.saved));
   const panes = projects.length ? [drawWriting(papers), drawProjects(projects)] : [drawWelcome()];
-  $('content').replaceChildren(el('div', { className: 'heading' }, el('h1', { textContent: 'Your desk' })), el('div', { className: 'panes' }, ...panes));
-  if (wanted) throw new Error('That project is not here. It may have been removed.');
+  $('content').replaceChildren(heading('Your desk'), el('div', { className: 'panes' }, ...panes));
 }
 
 $('me').onclick = () => {

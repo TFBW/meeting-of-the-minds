@@ -1,12 +1,13 @@
 @import './shared.css';
-body > header {
-  background: var(--bar);
-  color: #fff;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  padding: 10px max(clamp(16px, 4vw, 40px), (100% - 1216px) / 2);
+/* The page can be longer than the window, and the bar stays in view. */
+body {
+  height: auto;
+  min-height: 100%;
+}
+#bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
 }
 h1,
 h2 {
@@ -66,14 +67,6 @@ a {
 .bad {
   color: var(--bad);
 }
-#site {
-  color: #fff;
-  font:
-    600 20px/1.2 'STIX Two Text',
-    Georgia,
-    serif;
-  text-decoration: none;
-}
 .heading {
   display: flex;
   flex-wrap: wrap;
@@ -86,10 +79,6 @@ a {
   font-size: 28px;
   line-height: 1.2;
   overflow-wrap: anywhere;
-}
-.back {
-  display: inline-block;
-  padding: 4px 0;
 }
 .panes {
   display: flex;
