@@ -104,6 +104,10 @@ test('the top bar is the same everywhere', async () => {
   await page.locator('#projects a', { hasText: 'Places' }).waitFor();
   assert.deepEqual(await bar(), { ...desk, lit: 'Projects' });
   await shot(page, 'projects');
+  await page.click('#screens >> text=Library');
+  await page.locator('h1', { hasText: 'Library' }).waitFor();
+  assert.deepEqual(await bar(), { ...desk, lit: 'Library' });
+  await page.click('#screens >> text=Projects');
   await page.click('#projects a >> text=Places');
   await page.locator('h1', { hasText: 'Places' }).waitFor();
   await go(page, paper);

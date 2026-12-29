@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Library</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/library.css" />
+  </head>
+  <body>
+    <header id="bar">
+      <span id="site">A Meeting of the Minds</span>
+      <!-- screens -->
+    </header>
+    <main>
+      <div class="heading"><h1>Library</h1></div>
+      <p id="problem" class="bad" role="alert" hidden></p>
+      <div class="panes">
+        <section id="saved" class="pane">
+          <form id="add">
+            <label for="new">Save something</label>
+            <div>
+              <input id="new" placeholder="DOI, link, arXiv number, or a few words" autocomplete="off" /><button class="go">Save</button
+              ><button id="choose" type="button">Add files</button><input id="pick" type="file" multiple hidden />
+            </div>
+            <p class="about">You can also drop PDFs, Word files or a .bib file anywhere on this page.</p>
+          </form>
+          <div id="find" hidden>
+            <input id="search" type="search" placeholder="Search" aria-label="Search the library" /><select id="show" aria-label="Which items to show"></select>
+          </div>
+          <p id="unfinished" hidden></p>
+          <ul id="list"></ul>
+          <p id="none" hidden></p>
+          <details id="button">
+            <summary>Save web pages from your browser</summary>
+            <p>Drag this to your bookmarks bar: <a id="mark" class="button" href="#">Save to library</a></p>
+            <p>Click it while you are reading a page. Any words you have selected there are saved as a quotation.</p>
+          </details>
+        </section>
+        <section id="item" class="pane" aria-label="Details" hidden></section>
+      </div>
+    </main>
+    <p id="state" role="status"></p>
+    <script type="module" src="/library.js"></script>
+  </body>
+</html>

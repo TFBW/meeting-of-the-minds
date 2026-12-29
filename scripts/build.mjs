@@ -7,11 +7,13 @@ import { join } from 'node:path';
 const SCREENS = [
   { name: 'Desk', address: '/' },
   { name: 'Projects', address: '/projects' },
+  { name: 'Library', address: '/library' },
 ];
 /** Each page, what it is made from, and which button is lit while it is open. server/http.ts says which address gives which page. */
 const PAGES = [
   { page: 'home.html', from: 'home.html', screen: 'Desk' },
   { page: 'projects.html', from: 'home.html', screen: 'Projects' },
+  { page: 'library.html', from: 'library.html', screen: 'Library' },
   { page: 'write.html', from: 'write.html', screen: 'Projects' },
 ];
 const screens = (open) =>
@@ -21,12 +23,12 @@ const root = join(import.meta.dirname, '..');
 const from = (p) => join(root, p);
 const to = (p) => join(root, 'dist', p);
 
-if (process.argv.includes('--if-missing') && (await stat(to('projects.html')).catch(() => null))) process.exit(0);
+if (process.argv.includes('--if-missing') && (await stat(to('library.html')).catch(() => null))) process.exit(0);
 
 await rm(to(''), { recursive: true, force: true });
 await mkdir(to(''), { recursive: true });
 await build({
-  entryPoints: ['web/write.js', 'web/home.ts', 'web/write.css', 'web/home.css'].map(from),
+  entryPoints: ['web/write.js', 'web/home.ts', 'web/library.ts', 'web/bibtex.ts', 'web/write.css', 'web/home.css', 'web/library.css'].map(from),
   outdir: to(''),
   bundle: true,
   minify: true,
@@ -36,7 +38,7 @@ await build({
   loader: { '.woff2': 'file', '.woff': 'file', '.ttf': 'file' },
   assetNames: 'fonts/[name]-[hash]',
   publicPath: '/',
-  external: ['/pdf.js'],
+  external: ['/pdf.js', '/bibtex.js'],
   logLevel: 'warning',
 });
 for (const [source, name] of [

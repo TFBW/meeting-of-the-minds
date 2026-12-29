@@ -55,6 +55,8 @@ export async function person(): Promise<Page> {
   page.on('console', (m) => m.type() === 'error' && !/ERR_CONNECTION_REFUSED/.test(m.text()) && complaints.push(m.text()));
   return page;
 }
+/** Leaves out complaints that a test sets out to cause. */
+export const expected = (words: RegExp) => void (complaints = complaints.filter((c) => !words.test(c)));
 export const ready = (page: Page) => page.waitForSelector('body[data-ready]');
 export const go = async (page: Page, id: string) => (await page.goto(url(id)), await ready(page));
 export const text = (page: Page) =>

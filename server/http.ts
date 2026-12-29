@@ -7,6 +7,8 @@ import { checkName, kindOf, Problem, Store } from './store.ts';
 
 const MAX_BODY = 80 * 1024 * 1024;
 const MAX_FILE = 25 * 1024 * 1024;
+/** The library page may also ask the registries of DOIs and preprints for the details of a reference. */
+const REGISTRIES = 'https://api.crossref.org https://api.datacite.org';
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -27,11 +29,13 @@ const PAGE_POLICY =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' blob:; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 /** The addresses of the screens in the top bar. */
-const SCREENS: Record<string, string> = { '/': 'home.html', '/projects': 'projects.html' };
+const SCREENS: Record<string, string> = { '/': 'home.html', '/projects': 'projects.html', '/library': 'library.html' };
+const LIBRARY_PAGE = PAGE_POLICY.replace("connect-src 'self'", `connect-src 'self' ${REGISTRIES}`);
 
 type Call = { store: Store; params: string[]; body: () => Promise<any>; query: URLSearchParams; res: ServerResponse };
 type Route = [method: string, path: RegExp, run: (call: Call) => Promise<unknown>];
 const ONE = '/api/items/([a-z0-9-]+)';
+const SAVED = '/api/library/([a-z0-9-]+)';
 
 async function item(store: Store, id: string, version?: string) {
   const repo = await store.repo(id);
@@ -167,6 +171,43 @@ const ROUTES: Route[] = [
       send(res, 200, 'application/zip', await store.zip(params[0]!), { 'content-disposition': `attachment; filename="${name}.zip"` });
     },
   ],
+  ['GET', /^\/api\/library$/, ({ store }) => store.library.show()],
+  ['POST', /^\/api\/library$/, async ({ store, body }) => store.library.add((await body()).items)],
+  ['PUT', new RegExp(`^${SAVED}$`), async ({ store, params, body }) => (await store.library.edit(params[0]!, await body()), {})],
+  ['POST', new RegExp(`^${SAVED}/remove$`), async ({ store, params }) => (await store.library.remove(params[0]!), {})],
+  [
+    'POST',
+    new RegExp(`^${SAVED}/files$`),
+    async ({ store, params, body }) => {
+      const { name, data } = await body();
+      await store.library.attach(params[0]!, name, Buffer.from(String(data ?? ''), 'base64'));
+      return {};
+    },
+  ],
+  ['POST', new RegExp(`^${SAVED}/files/([0-9a-f]{64})/remove$`), async ({ store, params }) => (await store.library.detach(params[0]!, params[1]!), {})],
+  [
+    'GET',
+    new RegExp(`^${SAVED}/files/([0-9a-f]{64})$`),
+    async ({ store, params, res }) => {
+      const { name, data } = await store.library.file(params[0]!, params[1]!);
+      // A PDF opens in the browser's own viewer, which a sandbox would stop. Anything else is only ever downloaded.
+      const pdf = data.subarray(0, 1024).includes('%PDF-');
+      send(res, 200, pdf ? 'application/pdf' : 'application/octet-stream', data, {
+        'content-disposition': `${pdf ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}`,
+        'content-security-policy': pdf ? "frame-ancestors 'none'" : "sandbox; default-src 'none'",
+      });
+    },
+  ],
+  [
+    'POST',
+    new RegExp(`^${SAVED}/projects$`),
+    async ({ store, params, body }) => {
+      const { project, wanted } = await body();
+      await store.library.choose(params[0]!, String(project), wanted === true);
+      return {};
+    },
+  ],
+  ['POST', new RegExp(`^${SAVED}/cite$`), async ({ store, params, body }) => store.library.cite(params[0]!, String((await body()).paper))],
 ];
 
 function send(res: ServerResponse, status: number, type: string, data: Buffer | string, extra: Record<string, string> = {}) {
@@ -232,7 +273,7 @@ export function serve(store: Store, pages: string): Server {
       const type = TYPES[extname(file)];
       const data = type && !file.startsWith('..') && !file.includes('\0') ? await readFile(join(pages, file)).catch(() => null) : null;
       if (!data) throw new Problem(404, 'There is nothing at this address.');
-      send(res, 200, type!, data, { 'content-security-policy': PAGE_POLICY, 'cache-control': 'no-cache' });
+      send(res, 200, type!, data, { 'content-security-policy': file === 'library.html' ? LIBRARY_PAGE : PAGE_POLICY, 'cache-control': 'no-cache' });
     } catch (e) {
       const status = e instanceof Problem ? e.status : 500;
       if (status === 500) console.error(e);

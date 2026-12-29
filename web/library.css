@@ -1,0 +1,197 @@
+@import './home.css';
+#saved {
+  flex: 3 1 460px;
+}
+#item {
+  flex: 2 1 380px;
+  align-self: flex-start;
+}
+#add div {
+  flex-wrap: wrap;
+}
+#add input {
+  flex: 1 1 240px;
+}
+#add .about {
+  margin: 6px 0 0;
+}
+#state {
+  position: fixed;
+  z-index: 5;
+  left: 50%;
+  bottom: 18px;
+  translate: -50%;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
+  margin: 0;
+  padding: 10px 16px;
+  border-radius: 5px;
+  background: var(--ink);
+  color: var(--paper);
+  overflow-wrap: anywhere;
+}
+#state:empty {
+  display: none;
+}
+#unfinished {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 14px 0 0;
+}
+#unfinished[hidden] {
+  display: none;
+}
+#unfinished button {
+  border: 1px solid var(--line);
+}
+#find {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+#find input {
+  flex: 1 1 200px;
+}
+select {
+  border-color: var(--line);
+  min-height: 42px;
+  max-width: 100%;
+}
+#list li {
+  padding: 0;
+}
+#list a {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 14px;
+  padding: 10px 8px;
+  text-decoration: none;
+}
+#list a > span:first-child {
+  flex: 1 1 240px;
+}
+#list a:hover strong {
+  text-decoration: underline;
+}
+#list a[aria-current] {
+  background: color-mix(in srgb, var(--bar) 14%, transparent);
+}
+#list strong {
+  font-weight: 400;
+}
+#list .about {
+  font-family: 'Source Sans 3', system-ui, sans-serif;
+  display: block;
+}
+#button {
+  margin-top: 18px;
+}
+summary {
+  cursor: pointer;
+  color: var(--soft);
+}
+#item h2 {
+  margin-bottom: 4px;
+}
+#item h3 {
+  font-size: 16px;
+  margin: 22px 0 6px;
+}
+#item label {
+  display: block;
+  font-weight: 600;
+  font-size: 15px;
+}
+#fields {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 12px;
+  margin-top: 14px;
+}
+#fields label {
+  grid-column: span 6;
+}
+#fields .third {
+  grid-column: span 2;
+}
+#fields .half {
+  grid-column: span 3;
+}
+#item label > :is(input, textarea, select) {
+  display: block;
+  width: 100%;
+  font-weight: 400;
+  font-size: 16px;
+  margin-top: 2px;
+}
+textarea {
+  font: inherit;
+  color: inherit;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 8px 12px;
+  resize: vertical;
+  field-sizing: content;
+  min-height: 60px;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.pane .row > button:not(.go),
+#choose,
+#item > button {
+  border: 1px solid var(--line);
+}
+.check {
+  background: var(--src);
+  border-radius: 5px;
+  padding: 10px 12px;
+  margin-top: 12px;
+}
+.check p {
+  margin: 0 0 8px;
+}
+#item li button {
+  color: var(--soft);
+  font-size: 15px;
+}
+#item li.paper {
+  padding-left: 22px;
+}
+.last {
+  border-top: 1px solid var(--line);
+  margin-top: 22px;
+  padding-top: 14px;
+}
+#back {
+  display: none;
+}
+dialog p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+body.dropping main {
+  outline: 3px dashed var(--link);
+  outline-offset: -8px;
+}
+/* One pane at a time where two do not fit. */
+@media (max-width: 960px) {
+  #back {
+    display: inline-block;
+  }
+  body.open #saved,
+  body.open .heading {
+    display: none;
+  }
+}

@@ -32,6 +32,10 @@ A project's repository holds its notes and files, and a `project.json` with its 
 repository holds its files, and a `paper.json` with its title and format. Removing something moves it to `data/removed/`.
 The repositories use git's newer SHA-256 format, which some hosting sites do not accept.
 
+Your library is under `library/`. The details and notes are in `records.git`, one file for each item. The PDFs and other files
+are beside it in `files/`, outside git, named by their SHA-256 hash. None of it goes into a paper's repository except the
+references you add to that paper. Those are copied into its `refs.bib`, without your private notes.
+
 Work is saved to the server by itself, a moment after you stop typing, and the foot of the page says so. Until then it is
 kept in the browser, so a reload or a lost connection costs nothing. A **checkpoint** is a version you choose to record,
 with a comment.
@@ -49,7 +53,7 @@ branch named `line-` and the start of its last version. `git clone` brings them 
 
 | Folder    | What it does                                                                                              |
 | --------- | --------------------------------------------------------------------------------------------------------- |
-| `web/`    | Runs in the browser: the desk, the editor, the preview and the copy of unsaved work                       |
+| `web/`    | Runs in the browser: the desk, the library, the editor, the preview and the copy of unsaved work          |
 | `server/` | Runs on Node, with no other packages: keeps the repositories, combines changes, answers the browser       |
 | `shared/` | Turns LaTeX and Markdown into a page. The browser uses it now, and published pages will use the same code |
 
@@ -57,6 +61,10 @@ The browser does as much of the work as it can. The server has the last word on 
 
 When saving, the browser sends the files that changed and the version they started from. If someone saved in between, the
 server combines the two. If both changed the same passage, it saves nothing, and the page says so until the author chooses.
+
+The library fills in a reference from its DOI or arXiv number. The browser asks [Crossref](https://www.crossref.org) or
+[DataCite](https://datacite.org) directly, and sends them only that number. PDFs are read in the browser and are not sent to
+either.
 
 ### Adding a screen to the top bar
 

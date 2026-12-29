@@ -3,6 +3,7 @@
 //   data/settings.json              who is writing
 //   data/projects/<id>.git          notes and files of one project, plus project.json
 //   data/papers/<id>.git            one paper, plus paper.json
+//   data/library/                  what the author has saved to read or cite, see library.ts
 //   data/removed/                   anything the author removed, kept until deleted by hand
 //
 // A paper has its own repository so that it can later be shared without its project.
@@ -10,6 +11,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as git from './git.ts';
+import { Library } from './library.ts';
 
 export class Problem extends Error {
   status: number;
@@ -20,7 +22,7 @@ export class Problem extends Error {
 }
 
 export type Kind = 'project' | 'paper';
-type Meta = { format: 1; id: string; title: string; created: string; project?: string; papers?: string[] };
+type Meta = { format: 1; id: string; title: string; created: string; project?: string; papers?: string[]; references?: string[] };
 export type Card = { id: string; kind: Kind; title: string; saved: string; files: number };
 /** `changed` says whether anything differs from the last checkpoint, whose note is `checkpoint`. */
 export type PaperCard = Card & { changed: boolean; checkpoint: string };
@@ -48,8 +50,10 @@ export function checkTitle(title: unknown): string {
 export class Store {
   #dir: string;
   #saves = 0;
+  library: Library;
   constructor(dir: string) {
     this.#dir = dir;
+    this.library = new Library(dir, this);
   }
 
   async open(): Promise<void> {
@@ -165,6 +169,14 @@ export class Store {
   retitle(id: string, title: unknown): Promise<void> {
     const t = checkTitle(title);
     return this.repo(id).then((repo) => this.#change(id, repo, (m) => ({ ...m, title: t })));
+  }
+
+  /** Puts an item from the library on a project's own list, or takes it off. */
+  async choose(project: string, item: string, wanted: boolean): Promise<void> {
+    const repo = await this.repo(project);
+    if (kindOf(project) !== 'project') throw new Problem(400, 'Only a project has a list of references.');
+    if (((await this.meta(project)).references ?? []).includes(item) === wanted) return;
+    await this.#change(project, repo, (m) => ({ ...m, references: [...(m.references ?? []).filter((r) => r !== item), ...(wanted ? [item] : [])] }));
   }
 
   /** Changes the description file alone. The one among the working files is the one that counts, whichever checkpoint they are based on. */

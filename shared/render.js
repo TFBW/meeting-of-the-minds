@@ -748,7 +748,7 @@ export function parseBib(src) {
   }
   return out;
 }
-const plain = (s) =>
+export const plain = (s) =>
   accents(s ?? '')
     .replace(/\\&/g, '&')
     .replace(/---/g, '—')
@@ -763,7 +763,7 @@ const withMath = (s) =>
     .split(/(\$[^$]+\$)/)
     .map((p) => (/^\$.+\$$/.test(p) ? math(p.slice(1, -1), false).html : esc(plain(p))))
     .join('');
-function people(s) {
+export function people(s) {
   return (s ?? '')
     .split(/\s+and\s+/)
     .filter(Boolean)

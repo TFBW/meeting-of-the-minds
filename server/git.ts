@@ -197,6 +197,13 @@ export async function checkpoint(repo: string, author: Author, note: string): Pr
   return id;
 }
 
+/** Records changes straight away, for a repository that has no working files apart from its checkpoints. */
+export async function record(repo: string, author: Author, changes: Change[], note: string): Promise<void> {
+  const last = await checkpointed(repo);
+  const id = await writeCommit(repo, await writeTree(repo, last, changes), [last], author, note);
+  await run(repo, ['update-ref', BASE, id, last]);
+}
+
 /** Makes another checkpoint the one that the working files are based on. */
 export async function rebase(repo: string, to: string): Promise<void> {
   const last = await checkpointed(repo);
