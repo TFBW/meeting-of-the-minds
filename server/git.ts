@@ -256,6 +256,15 @@ function passages(marked: string, tag: string): Passage[] {
   return found;
 }
 
+/** If checkpoints follow the one that the working files are based on, says what that one is and which is the newest of them. */
+export async function earlier(repo: string): Promise<{ note: string; when: string; latest: string } | null> {
+  const base = await checkpointed(repo);
+  const latest = await text(repo, ['for-each-ref', '--count=1', '--sort=-committerdate', `--contains=${base}`, '--format=%(objectname)', `${LINES}*`]);
+  if (!latest) return null;
+  const [when, note] = (await text(repo, ['log', '-1', '--format=%aI%x00%B', base])).split('\0');
+  return { note: note!.trim().split('\n')[0]!, when: when!, latest };
+}
+
 export const savedAt = async (repo: string) => text(repo, ['log', '-1', '--format=%aI', await head(repo)]);
 
 /** Every checkpoint, each after the ones it came from. */

@@ -2,7 +2,7 @@
 @import 'katex/dist/katex.min.css';
 body {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
   background: var(--desk);
   color: var(--ink);
   font:
@@ -509,6 +509,29 @@ textarea {
   border-radius: 5px;
   padding: 6px 10px;
   min-height: 36px;
+}
+body > main {
+  grid-row: 4;
+}
+#foot {
+  grid-row: 5;
+}
+#earlier {
+  grid-row: 3;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 16px;
+  background: light-dark(#fdf0cf, #4a3a12);
+  border-bottom: 1px solid light-dark(#d9b75c, #7d6425);
+}
+#earlier p {
+  margin: 0;
+}
+#earlier button {
+  border-color: currentColor;
 }
 #nofile {
   padding: 24px;

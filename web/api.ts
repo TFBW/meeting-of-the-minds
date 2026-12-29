@@ -10,6 +10,7 @@ export type Item = {
   head: string;
   saved: string;
   unrecorded: boolean;
+  earlier: { note: string; when: string; latest: string } | null;
   files: FileData[];
 };
 export type Version = { id: string; parents: string[]; when: string; author: string; note: string; files: string[] };

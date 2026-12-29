@@ -49,6 +49,7 @@ async function item(store: Store, id: string, version?: string) {
     head: at,
     saved: await git.savedAt(repo),
     unrecorded: (await store.unrecorded(id)).length > 0,
+    earlier: await git.earlier(repo),
     files: entries.map((e) =>
       git.isText(e.name) ? { name: e.name, text: contents[texts.indexOf(e)]!.toString() } : { name: e.name, size: e.size, oid: e.oid },
     ),

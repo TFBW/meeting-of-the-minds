@@ -57,6 +57,41 @@ test('making checkpoints, switching and branching', async () => {
   await saved(page);
 });
 
+test('the editor warns about an earlier checkpoint', async () => {
+  const { page } = await paper('One.');
+  const warning = (words: string) => page.locator('#earlier', { hasText: words }).waitFor();
+  await checkpoint(page, 'First');
+  await write(page, 'Two.');
+  await checkpoint(page, 'Second');
+  assert.equal(await page.isVisible('#earlier'), false);
+  await page.click('#history');
+  await pick(page, 'First');
+  await page.click('text=Switch to this checkpoint');
+  await settled(page, 'First');
+  await page.click('dialog >> text=Close');
+  await warning('This is an earlier checkpoint, "First"');
+  await shot(page, 'earlier');
+  await page.reload();
+  await warning('you will create a new branch');
+  await page.click('#latest');
+  await page.locator('#earlier').waitFor({ state: 'hidden' });
+  assert.equal(await text(page), 'Two.');
+
+  await page.click('#history');
+  await pick(page, 'First');
+  await page.click('text=Switch to this checkpoint');
+  await settled(page, 'First');
+  await page.click('dialog >> text=Close');
+  await write(page, 'Three.');
+  await warning('You are editing an earlier checkpoint, "First"');
+  assert.equal(await page.isVisible('#latest'), false);
+  await saved(page);
+  await warning('Your next checkpoint will start a new branch');
+  await shot(page, 'earlier-edited');
+  await checkpoint(page, 'Third');
+  assert.equal(await page.isVisible('#earlier'), false);
+});
+
 test('a checkpoint that fails says so and can be tried again', async () => {
   const { page } = await paper('Words.');
   await page.route('**/checkpoint', (route) => route.abort('connectionrefused'), { times: 1 });

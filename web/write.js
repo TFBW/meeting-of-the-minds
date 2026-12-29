@@ -52,7 +52,8 @@ let title = '',
   keeps = true,
   trouble = '',
   undecided = false, // both sides changed a passage, and the author has not chosen yet
-  unrecorded = false; // something was saved since the last checkpoint
+  unrecorded = false, // something was saved since the last checkpoint
+  earlier = null; // set if other checkpoints follow the one this work is based on
 const firstDraft = () => {
   const all = [...files.keys()].filter((n) => DRAFT.test(n));
   return all.find((n) => n.startsWith('paper.')) ?? all[0] ?? '';
@@ -73,6 +74,7 @@ const state = () => ({
   base,
   savedAt,
   unrecorded,
+  earlier,
   unconfirmed,
   open,
   main,
@@ -150,6 +152,16 @@ function status() {
   $('history').classList.toggle('more', waiting || unrecorded);
   $('history').title = waiting || unrecorded ? 'There are changes since the last checkpoint' : 'Nothing has changed since the last checkpoint';
   $('choose').hidden = !undecided;
+  $('earlier').hidden = !earlier;
+  if (earlier) {
+    const edited = waiting || unrecorded,
+      text = edited
+        ? `You are editing an earlier checkpoint, "${earlier.note}" (${when(earlier.when)}). Your next checkpoint will start a new branch.`
+        : `This is an earlier checkpoint, "${earlier.note}" (${when(earlier.when)}). If you edit from here, you will create a new branch.`,
+      p = $('earlier').querySelector('p');
+    if (p.textContent !== text) p.textContent = text;
+    $('latest').hidden = edited; // leaving changes behind needs the question that the checkpoint view asks
+  }
   $('saved').textContent = waiting && trouble ? `${trouble} ${kept}` : waiting ? 'Saving' : `Saved ${savedAt ? when(savedAt) : ''}`;
   $('saved').classList.toggle('bad', waiting && !!trouble);
 }
@@ -207,6 +219,7 @@ async function lookAgain() {
       if (now.head !== head) await adopt(sent, now);
       savedAt = now.saved;
       unrecorded = now.unrecorded;
+      earlier = now.earlier;
     });
 }
 document.addEventListener('visibilitychange', lookAgain);
@@ -273,6 +286,7 @@ async function adopt(sent, now) {
   base = stamps(now.files);
   head = now.head;
   title = now.title;
+  earlier = now.earlier;
   if (!files.has(main)) main = firstDraft();
   if (!files.has(open)) open = '';
   for (const f of files.values()) picture(f);
@@ -984,16 +998,28 @@ addEventListener('keydown', (e) => {
   }
 });
 const say = (text) => ask('That did not work', text, 'OK');
+const saveFirst = async () => {
+  if (!(await save(true))) throw Error(trouble);
+};
+/** Waits for its turn, and leaves a failure to the caller instead of showing it beside the save state. */
+const exchange = async (job) => {
+  let failure;
+  await serially(() => job().catch((e) => (failure = e)));
+  if (failure) throw failure;
+};
+/** Replaces the working files with those of another checkpoint. */
+async function change(to, leaving) {
+  await saveFirst();
+  await exchange(async () => {
+    const sent = stamps(files.values());
+    await call('POST', `/items/${id}/switch`, { base: head, to, ...leaving });
+    await adopt(sent);
+    savedAt = new Date().toISOString();
+    unrecorded = false;
+  });
+}
+$('latest').onclick = () => change(earlier.latest, {}).catch((e) => say(e.message));
 $('history').onclick = async () => {
-  const saveFirst = async () => {
-    if (!(await save(true))) throw Error(trouble);
-  };
-  /** Waits for its turn, and shows a failure in the view instead of beside the save state. */
-  const exchange = async (job) => {
-    let failure;
-    await serially(() => job().catch((e) => (failure = e)));
-    if (failure) throw failure;
-  };
   try {
     await saveFirst();
     await showCheckpoints(id, {
@@ -1002,18 +1028,10 @@ $('history').onclick = async () => {
         await exchange(async () => {
           await call('POST', `/items/${id}/checkpoint`, { note });
           unrecorded = false;
+          earlier = null;
         });
       },
-      async change(to, leaving) {
-        await saveFirst();
-        await exchange(async () => {
-          const sent = stamps(files.values());
-          await call('POST', `/items/${id}/switch`, { base: head, to, ...leaving });
-          await adopt(sent);
-          savedAt = new Date().toISOString();
-          unrecorded = false;
-        });
-      },
+      change,
     });
   } catch (e) {
     say(e.message);
@@ -1068,6 +1086,7 @@ async function start() {
     savedAt = fresh.saved;
   }
   unrecorded = fresh?.unrecorded ?? kept.unrecorded ?? false;
+  earlier = fresh ? fresh.earlier : (kept.earlier ?? null);
   const list =
     unsaved || !fresh
       ? kept.files
